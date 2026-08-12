@@ -706,8 +706,8 @@ function Write-WrappedError {
 }
 
 function Write-Boundary {
-    param([string]$Color = $Global:FGCyan)
-    Add-DashLine ("  " + $Color + ([string]'_' * 52) + $Reset)
+    param([string]$Color = $Global:FGDarkBlue)
+    Write-Centered "$Color$([string]'_' * 56)$Reset"
 }
 
 # --- REGISTRY HELPERS ---
