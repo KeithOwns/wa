@@ -812,7 +812,14 @@ function Get-RegistryValue {
     try {
         if (Test-Path $Path) {
             $prop = Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue
-            return $prop.$Name
+            if ($null -ne $prop) {
+                if ($Name -eq "(default)") {
+                    return $prop.'(default)'
+                }
+                if ($prop.PSObject.Properties[$Name]) {
+                    return $prop.$Name
+                }
+            }
         }
         return $null
     }
@@ -1247,7 +1254,7 @@ function Invoke-WA_SetVirusThreatProtectReg {
     $status = if ($Reverse) { "DISABLED" } else { "ENABLED" }
 
     # --- PRE-CHECK: TAMPER PROTECTION ---
-    $tp = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows Defender\Features" -Name "TamperProtection" -ErrorAction SilentlyContinue).TamperProtection
+    $tp = Get-RegistryValue -Path "HKLM:\SOFTWARE\Microsoft\Windows Defender\Features" -Name "TamperProtection"
     if ($tp -eq 5) {
         Write-LeftAligned "$FGCyan$Char_Warn Tamper Protection is ENABLED and blocking changes.$Reset"
         return
@@ -1259,7 +1266,7 @@ function Invoke-WA_SetVirusThreatProtectReg {
         Set-ItemProperty -Path $Path -Name "DisableRealtimeMonitoring" -Value $val -Type DWord -Force -ErrorAction SilentlyContinue
         Set-MpPreference -DisableRealtimeMonitoring $mpVal -ErrorAction Stop
 
-        $current = (Get-MpPreference).DisableRealtimeMonitoring
+        $current = try { (Get-MpPreference -ErrorAction SilentlyContinue).DisableRealtimeMonitoring } catch { $null }
         if ($current -eq $mpVal) {
             Write-LeftAligned "$FGCyan$Char_HeavyCheck Real-Time Protection is $status.$Reset"
         }
@@ -1504,7 +1511,7 @@ function Get-RegDefault { param($P) try { (Get-ItemProperty $P -Name "(default)"
 function Test-FirewallCompliant {
     # Get-NetFirewallProfile is CIM-backed and occasionally throws transiently under load; retry before reporting non-compliant.
     for ($i = 0; $i -lt 3; $i++) {
-        try { return (Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0 }
+        try { return -not [bool](Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Enabled }) }
         catch { Start-Sleep -Milliseconds 300 }
     }
     return $false
@@ -1513,7 +1520,7 @@ function Test-FirewallCompliant {
 function Sync-ToggleStates {
     param($s_Ctx, $s_Task, $s_View)
     $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
-    $currentCtx = if (Test-Path $ctxPath) { (Get-ItemProperty $ctxPath)."(default)" -eq "" } else { $false }
+    $currentCtx = if (Test-Path $ctxPath) { (Get-RegistryValue $ctxPath "(default)") -eq "" } else { $false }
     $currentTask = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "SearchboxTaskbarMode" 3
     $currentView = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0
 
@@ -1737,7 +1744,7 @@ function Invoke-WinAutoConfiguration {
         } else { 
             $s_RT = $mp.DisableRealtimeMonitoring -eq $false
             $s_PUA = $mp.PUAProtection -eq 1
-            $s_SS = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" -Name "SmartScreenEnabled" -EA 0).SmartScreenEnabled -in @("RequireAdmin", "Warn")
+            $s_SS = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
           }
     } catch { Write-Log -Message "[Discovery] Defender check: $_" -Level "WARN"; $s_RT = $false; $s_PUA = $false; $s_SS = $false }
     try { $s_FW = Test-FirewallCompliant } catch { Write-Log -Message "[Discovery] Firewall check: $_" -Level "WARN"; $s_FW = $false }
@@ -1752,10 +1759,10 @@ function Invoke-WinAutoConfiguration {
     $s_ARSO = (Get-WinAutoLastRun -Module "ARSOOptOut") -ne "Never"
     $s_Rest = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "RestartNotificationsAllowed2" 1
     $s_Pers = Test-Reg "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "RestartApps" 1
-    $edgeVal = (Get-ItemProperty "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" -ErrorAction SilentlyContinue)."(default)"
+    $edgeVal = Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)"
     $s_Edge = if ($edgeVal -eq 1) { $true } else { "GreyOut" }
     $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
-    $s_Ctx = if (Test-Path $ctxPath) { (Get-ItemProperty $ctxPath)."(default)" -eq "" } else { $false }
+    $s_Ctx = if (Test-Path $ctxPath) { (Get-RegistryValue $ctxPath "(default)") -eq "" } else { $false }
 
     # Extra configs status check
     $s_PSTrans = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription" "EnableTranscripting" 1
@@ -1768,7 +1775,7 @@ function Invoke-WinAutoConfiguration {
         $disabledCount = 0
         foreach ($adapter in $adapters) {
             $regPath = "HKLM:\System\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$($adapter.SettingID)"
-            $regVal = (Get-ItemProperty -Path $regPath -Name NetbiosOptions -ErrorAction SilentlyContinue).NetbiosOptions
+            $regVal = Get-RegistryValue -Path $regPath -Name "NetbiosOptions"
             if ($regVal -eq 2 -or $adapter.TcpipNetbiosOptions -eq 2) { $disabledCount++ }
         }
         $adapters.Count -gt 0 -and $disabledCount -eq $adapters.Count
@@ -1844,7 +1851,7 @@ function Invoke-WinAutoConfiguration {
 
     # SmartScreen Filter (Background run, registry first, fallback to UIA)
     Invoke-Smart { Invoke-WA_SetSmartScreenReg } $s_SS $Global:Toggle_SmartScreenReg
-    $s_SS_check = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" -Name "SmartScreenEnabled" -EA 0).SmartScreenEnabled -in @("RequireAdmin", "Warn")
+    $s_SS_check = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
     if ($Global:Toggle_SmartScreenReg -eq 1 -and -not $s_SS_check) {
         Invoke-Smart { Invoke-WA_SetSmartScreen } $s_SS_check 1
     }
@@ -1949,7 +1956,7 @@ function Invoke-WinAutoConfiguration {
             NetBIOS = $s_NetBIOS
             RealTimeProtection = $(try { (Get-MpPreference -ErrorAction SilentlyContinue).DisableRealtimeMonitoring -eq $false } catch { $false })
             PUAProtection = $(try { (Get-MpPreference -ErrorAction SilentlyContinue).PUAProtection -eq 1 } catch { $false })
-            PUAProtectionEdge = $(if ((Get-ItemProperty "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" -ErrorAction SilentlyContinue)."(default)" -eq 1) { $true } else { $false })
+            PUAProtectionEdge = $(if ((Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)") -eq 1) { $true } else { $false })
             MemoryIntegrity = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 1
             KernelStackProtection = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks" "Enabled" 1
             LSAProtection = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" "RunAsPPL" 1
@@ -2094,7 +2101,7 @@ function Invoke-WA_SetPUABlockApps {
         Write-LeftAligned "$FGCyan$Char_HeavyCheck  Defender PUA Blocking is $statusText.$Reset"
 
         # Verification
-        $currentMp = (Get-MpPreference).PUAProtection
+        $currentMp = try { (Get-MpPreference -ErrorAction SilentlyContinue).PUAProtection } catch { $null }
         if ($currentMp -ne $targetMp) {
             Write-LeftAligned "$FGCyan$Char_Warn Verification failed for Defender PUA. Status: $currentMp$Reset"
         }
@@ -3543,14 +3550,14 @@ while ($true) {
         } else { 
             $s_RT = $mp.DisableRealtimeMonitoring -eq $false 
             $s_PUA = $mp.PUAProtection -eq 1
-            $s_SS = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" -Name "SmartScreenEnabled" -EA 0).SmartScreenEnabled -in @("RequireAdmin", "Warn")
+            $s_SS = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
         }
     }
     catch { Write-Log -Message "[Discovery] Defender check: $_" -Level "WARN"; $s_RT = $false; $s_PUA = $false; $s_SS = $false }
     
     try { $s_FW = Test-FirewallCompliant } catch { Write-Log -Message "[Discovery] Firewall check: $_" -Level "WARN"; $s_FW = $false }
     
-    $edgeVal = (Get-ItemProperty "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" -ErrorAction SilentlyContinue)."(default)"
+    $edgeVal = Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)"
     $s_Edge = if ($edgeVal -eq 1) { $true } else { "GreyOut" }
     $s_Mem = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 1
     $s_Kern = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks" "Enabled" 1
@@ -3574,7 +3581,7 @@ while ($true) {
         $disabledCount = 0
         foreach ($adapter in $adapters) {
             $regPath = "HKLM:\System\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$($adapter.SettingID)"
-            $regVal = (Get-ItemProperty -Path $regPath -Name NetbiosOptions -ErrorAction SilentlyContinue).NetbiosOptions
+            $regVal = Get-RegistryValue -Path $regPath -Name "NetbiosOptions"
             if ($regVal -eq 2 -or $adapter.TcpipNetbiosOptions -eq 2) { $disabledCount++ }
         }
         $adapters.Count -gt 0 -and $disabledCount -eq $adapters.Count
@@ -3601,7 +3608,7 @@ while ($true) {
     $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
     $s_Ctx = $false
     if (Test-Path $ctxPath) {
-        $val = (Get-ItemProperty $ctxPath)."(default)"
+        $val = Get-RegistryValue $ctxPath "(default)"
         if ($val -eq "") { $s_Ctx = $true }
     }
 
