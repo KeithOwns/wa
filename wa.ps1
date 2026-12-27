@@ -4,7 +4,7 @@
 .DESCRIPTION
     A lightweight, single-file version of the AtomicScripts suite for Windows 11.
     Focuses purely on Configuration (Security/UI) and Maintenance (Updates/Repair).
-    
+
     Usage: Copy and paste this script into an Administrator PowerShell window.
 #>
 
@@ -25,11 +25,11 @@ param(
 
     [Parameter(Mandatory = $false)]
     [switch]$Force
-    
+
     # Verbose is automatic due to [Parameter()] attributes
 )
 
-# Admin check (manual, for iex compatibility â€” #Requires does not work with Invoke-Expression)
+# Admin check (manual, for iex compatibility -- #Requires does not work with Invoke-Expression)
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Error "This script requires Administrator privileges. Please run in an elevated PowerShell window."
     return
@@ -47,6 +47,9 @@ $Global:Config = $Config
 $Global:LogPath = $LogPath
 $Global:Force = $Force
 $Global:Toggle_MaintainForced = if ($Force) { 1 } else { 0 }
+if ($Config) {
+    Write-Warning "-Config is not yet implemented and will be ignored."
+}
 
 # --- EXECUTION POLICY CONFIGURATION ---
 # Ensures local scripts can run by setting policy to 'RemoteSigned'
@@ -76,7 +79,6 @@ catch {}
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$Global:ShowDetails = $false
 $Global:WinAutoFirstLoad = $true
 $Global:DashboardBufferMode = $false
 
@@ -124,7 +126,6 @@ $Global:Toggle_VisualEffects = 0
 
 # Background-only fallbacks
 $Global:Toggle_SmartScreenReg = 0
-$Global:Toggle_SmartScreenUIA = 0
 
 
 # --- SYSTEM PATHS ---
@@ -176,9 +177,8 @@ else {
 $Esc = [char]0x1B
 $Global:Reset = "$Esc[0m"
 $Global:Bold = "$Esc[1m"
-$Global:Italic = "$Esc[3m"
 
-# Script Palette (Foreground) — the 5 documented semantic colors, plus Red
+# Script Palette (Foreground) -- the 5 documented semantic colors, plus Red
 # (failure/error text) and Dark Red/Dark Yellow (footer NAVIGATION keys only).
 $Global:FGCyan = "$Esc[96m"
 $Global:FGRed = "$Esc[91m"
@@ -190,7 +190,7 @@ $Global:FGGray = "$Esc[37m"
 $Global:FGBlack = "$Esc[30m"
 $Global:FGDarkYellow = "$Esc[33m"
 
-# Script Palette (Background) — BGCyan pairs with FGBlack for "Inverted Cyan";
+# Script Palette (Background) -- BGCyan pairs with FGBlack for "Inverted Cyan";
 # BGDarkYellow/BGGray are reserved for the footer NAVIGATION keys and the
 # "= ATOMIC SCRIPTS =" banner. BGDarkGreen/BGDarkGray belong to Write-FlexLine
 # (currently unused by any caller).
@@ -200,29 +200,21 @@ $Global:BGCyan = "$Esc[106m"
 $Global:BGGray = "$Esc[47m"
 $Global:BGDarkYellow = "$Esc[43m"
 
-# --- Unicode Icons & Characters ---
-$Global:Char_HeavyCheck = "[v]" 
-$Global:Char_Warn = "[!]" 
-$Global:Char_BallotCheck = "[v]" 
-$Global:Char_Copyright = "(c)" 
-$Global:Char_Finger = "->" 
-$Global:Char_CheckMark = "v" 
-$Global:Char_FailureX = "x" 
+# --- Icons & Characters ---
+$Global:Char_HeavyCheck = "[v]"
+$Global:Char_Warn = "[!]"
+$Global:Char_BallotCheck = "[v]"
+$Global:Char_Copyright = "(c)"
+$Global:Char_CheckMark = "v"
 $Global:Char_RedCross = "x"
-$Global:Char_HeavyMinus = "-" 
+$Global:Char_HeavyMinus = "-"
 $Global:Char_EnDash = "-"
-
-# --- Registry Paths ---
-$Global:RegPath_WU_UX = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
-$Global:RegPath_WU_POL = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
-$Global:RegPath_Winlogon_User = "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" 
-$Global:RegPath_Winlogon_Machine = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 
 # --- LOGGING & REGISTRY ---
 function Write-Log {
     param([string]$Message, [string]$Level = 'INFO', [string]$Path = $Global:WinAutoLogPath)
     if (-not $Path) { $Path = "C:\Windows\Temp\WinAuto.log" }
-    
+
     # Verbose Output (CLI Support)
     if ($Global:VerbosePreference -eq 'Continue') {
         Write-Host "[$Level] $Message" -ForegroundColor Gray
@@ -232,20 +224,21 @@ function Write-Log {
     if (-not (Test-Path $logDir)) { New-Item -Path $logDir -ItemType Directory -Force | Out-Null }
     $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     Add-Content -Path $Path -Value "[$timestamp] [$Level] $Message" -ErrorAction SilentlyContinue
+}
 
-    # Trigger Automated System Audit Scanner on execution completion
-    if ($Message -eq "CLI Execution Complete." -or $Message -eq "Interactive Execution Complete.") {
-        # ── SECURITY: Remote Audit Script ──────────────────────────────────────
-        # Pin the SHA-256 hash of the known-good Audit-System.ps1 below.
-        # To find the hash, run once with no value — the actual hash is printed.
-        # The remote script will NOT execute until a valid hash is set here.
-        # Update this value whenever the remote script is intentionally updated.
-        $KnownAuditScriptHash = "" # e.g. "a3f1c2...64 hex chars"
-        # ───────────────────────────────────────────────────────────────────────
+function Invoke-WinAutoPostAudit {
+    # -- SECURITY: Remote Audit Script ----------------------------------------
+    # Pin the SHA-256 hash of the known-good Audit-System.ps1 below.
+    # The remote script will NOT be downloaded or executed until a hash is set.
+    # Update this value whenever the remote script is intentionally updated.
+    $KnownAuditScriptHash = "" # e.g. "a3f1c2...64 hex chars"
+    # -------------------------------------------------------------------------
+
+    if (-not [string]::IsNullOrWhiteSpace($KnownAuditScriptHash)) {
+        $prevSecProto = [System.Net.ServicePointManager]::SecurityProtocol
         try {
             Write-Host ""
             Write-LeftAligned "${Global:FGCyan}Running Automated System Audit Scanner...${Global:Reset}" -Indent 2
-            $prevSecProto = [System.Net.ServicePointManager]::SecurityProtocol
             [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 
             # Download script content (no ExecutionPolicy bypass needed for Invoke-RestMethod)
@@ -255,33 +248,25 @@ function Write-Log {
             # Compute SHA-256 of the downloaded content
             $auditBytes = [System.Text.Encoding]::UTF8.GetBytes($auditStr)
             $sha256     = [System.Security.Cryptography.SHA256]::Create()
-            $actualHash = ([System.BitConverter]::ToString($sha256.ComputeHash($auditBytes))).Replace("-","").ToLower()
-            $sha256.Dispose()
+            try {
+                $actualHash = ([System.BitConverter]::ToString($sha256.ComputeHash($auditBytes))).Replace("-", "").ToLower()
+            }
+            finally {
+                $sha256.Dispose()
+            }
 
-            [System.Net.ServicePointManager]::SecurityProtocol = $prevSecProto
-
-            if ([string]::IsNullOrWhiteSpace($KnownAuditScriptHash)) {
-                # Safe default: no hash pinned — download but do NOT execute
-                Write-LeftAligned "${Global:FGCyan}[!] Audit script downloaded but NOT executed (no hash pinned).${Global:Reset}" -Indent 2
-                Write-LeftAligned "${Global:FGCyan}[!] Actual SHA-256: $actualHash${Global:Reset}" -Indent 2
-                Write-LeftAligned "${Global:FGCyan}[!] Set `$KnownAuditScriptHash = '$actualHash' in wa.ps1 to enable.${Global:Reset}" -Indent 2
-                Write-Log "Remote audit blocked: no hash pinned. Actual=$actualHash" -Level "WARN"
-                $quarantine = Join-Path $env:TEMP "WinAuto_AuditScript_UNVERIFIED.ps1"
-                $auditStr | Out-File -FilePath $quarantine -Encoding utf8 -Force
-                Write-LeftAligned "${Global:FGCyan}[!] Script saved for inspection: $quarantine (NOT executed)${Global:Reset}" -Indent 2
-
-            } elseif ($actualHash -ne $KnownAuditScriptHash.ToLower().Replace("-","")) {
-                # Hash mismatch — possible tampering; block and quarantine
-                Write-LeftAligned "${Global:FGRed}[!] AUDIT SCRIPT HASH MISMATCH — Execution blocked.${Global:Reset}" -Indent 2
+            if ($actualHash -ne $KnownAuditScriptHash.ToLower().Replace("-", "")) {
+                # Hash mismatch -- possible tampering; block and quarantine
+                Write-LeftAligned "${Global:FGRed}[!] AUDIT SCRIPT HASH MISMATCH -- Execution blocked.${Global:Reset}" -Indent 2
                 Write-LeftAligned "${Global:FGRed}[!] Expected : $KnownAuditScriptHash${Global:Reset}" -Indent 2
                 Write-LeftAligned "${Global:FGRed}[!] Actual   : $actualHash${Global:Reset}" -Indent 2
                 Write-Log "Remote audit BLOCKED: hash mismatch. Expected=$KnownAuditScriptHash Actual=$actualHash" -Level "ERROR"
                 $quarantine = Join-Path $env:TEMP "WinAuto_AuditScript_QUARANTINE.ps1"
                 $auditStr | Out-File -FilePath $quarantine -Encoding utf8 -Force
-                Write-LeftAligned "${Global:FGRed}[!] Quarantined to: $quarantine — review before trusting.${Global:Reset}" -Indent 2
-
-            } else {
-                # Hash verified — safe to execute
+                Write-LeftAligned "${Global:FGRed}[!] Quarantined to: $quarantine -- review before trusting.${Global:Reset}" -Indent 2
+            }
+            else {
+                # Hash verified -- safe to execute
                 Write-LeftAligned "${Global:FGCyan}[v] Audit script hash verified.${Global:Reset}" -Indent 2
 
                 # Strip console-output section before execution
@@ -303,15 +288,24 @@ function Write-Log {
                 Write-LeftAligned "${Global:FGCyan}The audit data is copied and ready to paste.${Global:Reset}" -Indent 2
                 Write-Host ""
             }
-        } catch {
+        }
+        catch {
             Write-LeftAligned "${Global:FGRed}[-] Failed to run system audit scanner: $_${Global:Reset}" -Indent 2
+            Write-Log "Failed to run system audit scanner: $_" -Level "WARN"
             Write-Host ""
         }
-        Write-Boundary -Color $Global:FGWhite
-        $copyright = "© $(Get-Date -Format 'yyyy') aiit.support"
-        Write-Centered $copyright -Color $Global:FGWhite
-        Write-Host ""
+        finally {
+            [System.Net.ServicePointManager]::SecurityProtocol = $prevSecProto
+        }
     }
+    else {
+        Write-Log "Remote audit script skipped (no SHA-256 hash pinned)." -Level "INFO"
+    }
+
+    Write-Boundary -Color $Global:FGWhite
+    $copyright = "$Global:Char_Copyright $(Get-Date -Format 'yyyy') aiit.support"
+    Write-Centered $copyright -Color $Global:FGWhite
+    Write-Host ""
 }
 
 # --- GLOBAL ERROR TRAP ---
@@ -383,7 +377,7 @@ function Write-ColItem {
         $leftCursor = ""
         $indentSize = 2
         $rightCursor = ""
-        Write-LeftAligned "$leftCursor$icon ${itemColor}$Txt${Reset}$pad${Global:FGGray}| ${metColor}$Met${Reset}$rightCursor" -Indent $indentSize  
+        Write-LeftAligned "$leftCursor$icon ${itemColor}$Txt${Reset}$pad${Global:FGGray}| ${metColor}$Met${Reset}$rightCursor" -Indent $indentSize
         return
     }
 
@@ -397,7 +391,7 @@ function Write-ColItem {
 }
 
 function Write-MaintItem {
-    param($Txt, $Met, $Key, [int]$Threshold = 7, [int]$ToggleValue = 0, [bool]$IsSelected = $false, [switch]$AlwaysRun)
+    param($Txt, $Met, $Key, [int]$Threshold = 30, [int]$ToggleValue = 0, [bool]$IsSelected = $false, [switch]$AlwaysRun)
 
     $isPendingRun = $false
     $prefix = "-"
@@ -407,13 +401,19 @@ function Write-MaintItem {
     }
     elseif ($Key) {
         $last = Get-WinAutoLastRun -Module $Key
-        if ($last -eq "Never") { $isPendingRun = $true; $prefix = "!" }
+        if ($last -eq "Never") {
+            $isPendingRun = $true
+            $prefix = "!"
+        }
         else {
             try {
                 $days = ((Get-Date) - (Get-Date $last)).Days
                 $prefix = $days
                 if ($days -gt $Threshold) { $isPendingRun = $true }
-            } catch { $isPendingRun = $true; $prefix = "!" }
+            } catch {
+                $isPendingRun = $true
+                $prefix = "!"
+            }
         }
     }
 
@@ -440,12 +440,27 @@ function Write-MaintItem {
         $metColor = "${Global:FGBlack}${Global:BGCyan}"
     }
 
-    $pad = " " * (21 - $Txt.Length);
+    $padLen = [Math]::Max(1, 21 - $Txt.Length - ($prefix.ToString().Length - 1))
+    $pad = " " * $padLen
     $leftCursor = ""
     $rightCursor = ""
     Write-LeftAligned "$leftCursor${bracketColor}[${statusColor}$prefix${bracketColor}]${itemColor} $Txt${Reset}$pad${Global:FGGray}| ${metColor}$Met${Reset}$rightCursor" -Indent 2
 }
 
+
+function Initialize-UIAutomation {
+    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
+        try {
+            Add-Type -AssemblyName UIAutomationClient
+            Add-Type -AssemblyName UIAutomationTypes
+        }
+        catch {
+            Write-LeftAligned "$Global:FGRed$Global:Char_RedCross Failed to load UI Automation assemblies.$Global:Reset"
+            return $false
+        }
+    }
+    return $true
+}
 
 function Get-UIAElement {
     param(
@@ -456,7 +471,7 @@ function Get-UIAElement {
         [System.Windows.Automation.TreeScope]$Scope = [System.Windows.Automation.TreeScope]::Descendants,
         [int]$TimeoutSeconds = 5
     )
-    
+
     $Conditions = @()
     if ($Name) { $Conditions += New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name) }
     if ($AutomationId) { $Conditions += New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId) }
@@ -477,9 +492,9 @@ function Get-UIAElement {
 
 function Invoke-UIAElement {
     param([System.Windows.Automation.AutomationElement]$Element)
-    
+
     if (-not $Element) { return $false }
-    
+
     try {
         if ($Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)) {
             $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -515,15 +530,13 @@ function Get-UIAToggleState {
 }
 
 
-
-
 # --- SHARED UI FUNCTIONS ---
 
 function Set-WinAutoForeground {
     # A newly launched Settings/Windows Security window opens INACTIVE when
     # another app (e.g. the PowerShell console running this script) holds the
     # foreground. While inactive, the page's XAML content is never rendered into
-    # the UI Automation tree — only window chrome appears — so toggles are never
+    # the UI Automation tree -- only window chrome appears -- so toggles are never
     # found and UIA steps silently do nothing. Forcing the window foreground
     # makes it render. (Verified: works even from a non-foreground process.)
     param([Parameter(Mandatory)]$Window)
@@ -554,7 +567,7 @@ function Start-SecHealthUI {
     # Robust launch of Windows Security
     Stop-Process -Name "SecHealthUI" -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
-    
+
     try {
         Start-Process "windowsdefender:" -ErrorAction Stop
     }
@@ -584,9 +597,6 @@ function Test-IsWindows11 {
 Test-IsWindows11
 
 
-
-
-
 # --- FORMATTING HELPERS ---
 
 
@@ -604,10 +614,10 @@ function Write-Centered {
     $cleanText = $Text -replace "$($Esc -replace '\[', '\[' )\[[0-9;]*m", ""
     $padLeft = [Math]::Floor(($Width - $cleanText.Length) / 2)
     if ($padLeft -lt 0) { $padLeft = 0 }
-    
+
     # If using standard dashboard width (52), we hard-offset by 2 to match the box
     $offset = if ($Width -eq 52) { 2 } else { 0 }
-    
+
     if ($Color) { Add-DashLine (" " * ($padLeft + $offset) + "$Color$Text$Reset") }
     else { Add-DashLine (" " * ($padLeft + $offset) + $Text) }
 }
@@ -618,22 +628,22 @@ function Write-LeftAligned {
         [int]$Indent = 2,
         [int]$Width = 52
     )
-    
+
     # Strip ANSI colors to calculate character lengths correctly
     $Esc = [char]0x1B
     $ansiRegex = "$($Esc -replace '\[', '\[' )\[[0-9;]*m"
-    
+
     $targetWidth = $Width - $Indent
     if ($targetWidth -le 10) { $targetWidth = 10 }
-    
+
     $words = $Text -split ' '
     $wrappedLines = @()
     $cur = ""
     $curCleanLen = 0
-    
+
     foreach ($w in $words) {
         $cleanW = $w -replace $ansiRegex, ""
-        
+
         if ($cleanW.Length -gt $targetWidth) {
             # Word is longer than max width; flush current line first
             if ($cur -ne "") {
@@ -660,7 +670,7 @@ function Write-LeftAligned {
                     $cleanCount++
                     if ($cleanCount -eq $targetWidth) { break }
                 }
-                
+
                 $wrappedLines += $temp.Substring(0, $charCount)
                 $temp = $temp.Substring($charCount)
                 $tempClean = $temp -replace $ansiRegex, ""
@@ -681,10 +691,10 @@ function Write-LeftAligned {
         }
     }
     if ($cur -ne "") { $wrappedLines += $cur }
-    
+
     if ($wrappedLines.Count -gt 0) {
         Add-DashLine (" " * $Indent + $wrappedLines[0])
-        
+
         # Calculate dynamic text alignment offset
         $firstClean = $wrappedLines[0] -replace $ansiRegex, ""
         $prefixMatch = $firstClean -match "^(\[[^\]]+\]|[^A-Za-z0-9\s]+|[a-z])\s+"
@@ -692,7 +702,7 @@ function Write-LeftAligned {
         if ($prefixMatch) {
             $textIndent += $Matches[0].Length
         }
-        
+
         for ($i = 1; $i -lt $wrappedLines.Count; $i++) {
             Add-DashLine (" " * $textIndent + $wrappedLines[$i])
         }
@@ -782,7 +792,7 @@ function Write-FlexLine {
     if ($IsActive) {
         $LeftDisplay = "$FGGray$LeftIcon $FGGray$LeftText$Reset"
         $RightDisplay = "$ActiveColor  $Circle$Reset$FGGray$RightText$Reset  "
-        $LeftRaw = "$LeftIcon $LeftText"; $RightRaw = "  $Circle$RightText  " 
+        $LeftRaw = "$LeftIcon $LeftText"; $RightRaw = "  $Circle$RightText  "
     }
     else {
         $LeftDisplay = "$FGDarkGray$LeftIcon $FGDarkGray$LeftText$Reset"
@@ -794,18 +804,7 @@ function Write-FlexLine {
     Write-Host ("   " + $LeftDisplay + (" " * $SpaceCount) + $RightDisplay)
 }
 
-function Write-BodyTitle {
-    param([string]$Title)
-    Write-LeftAligned "$FGWhite$Char_HeavyMinus $Bold$Title$Reset"
-}
-
 # --- REGISTRY HELPERS ---
-
-
-
-
-
-
 
 function Get-RegistryValue {
     param([string]$Path, [string]$Name)
@@ -826,28 +825,14 @@ function Get-RegistryValue {
     catch { return $null }
 }
 
-function Set-RegistryDword {
-    param([string]$Path, [string]$Name, [int]$Value)
-    try {
-        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
-        if (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue) {
-            Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force | Out-Null
-        }
-        else {
-            New-ItemProperty -Path $Path -Name $Name -PropertyType DWord -Value $Value -Force | Out-Null
-        }
-    }
-    catch { throw $_ }
-}
-
 # --- TIMEOUT LOGIC ---
 $Global:TickAction = {
     param($ElapsedTimespan, $ActionText = "CONTINUE", $Timeout = 10, $PromptCursorTop, $SelectionChar = $null, $PreActionWord = "to")
     if ($ActionText -eq "DASHBOARD") { return }
     if ($null -eq $PromptCursorTop) { $PromptCursorTop = [Console]::CursorTop }
-    
+
     $Line = ""
-    
+
     try { [Console]::SetCursorPosition(0, $PromptCursorTop); Write-Host $Line } catch {}
 }
 
@@ -868,7 +853,7 @@ function Wait-KeyPressWithTimeout {
                 }
                 catch {}
             }
-            break 
+            break
         }
         Start-Sleep -Milliseconds 100
     }
@@ -944,7 +929,7 @@ function Invoke-WA_SetTelemetry {
     instead of writing HKLM Policies\Microsoft\Windows\DataCollection\AllowTelemetry,
     which would lock that page as "managed by your organization." Note: the
     consumer Settings UI can only choose between Required (1) and Optional (3)
-    diagnostic data — it cannot reach the stricter Security/Off (0) level the
+    diagnostic data -- it cannot reach the stricter Security/Off (0) level the
     old registry-only approach targeted, since that level is Enterprise-policy-only.
     Includes Reverse Mode (-r).
 #>
@@ -955,16 +940,7 @@ function Invoke-WA_SetTelemetry {
     # value behind, which locks the control regardless of what this does now.
     Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" -Name "AllowTelemetry" -Force -ErrorAction SilentlyContinue
 
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    if (-not (Initialize-UIAutomation)) { return }
 
     Write-LeftAligned "Opening Diagnostics & feedback..."
     try { Start-Process "ms-settings:privacy-feedback" -ErrorAction Stop }
@@ -992,7 +968,7 @@ function Invoke-WA_SetTelemetry {
     # Force foreground so the page content actually renders into the UIA tree.
     Set-WinAutoForeground -Window $window
 
-    # Match on name AND verify the element actually supports TogglePattern —
+    # Match on name AND verify the element actually supports TogglePattern --
     # a heading/label Text control can also match the name search.
     $toggle = $null
     try {
@@ -1177,12 +1153,12 @@ function Invoke-WA_SetShowHidden {
 function Invoke-WA_SetSmartScreenReg {
     <#
 .SYNOPSIS
-    Enables SmartScreen Filter via Registry and Set-MpPreference.
+    Enables SmartScreen Filter via Registry.
 .LOCATION
     Windows Security > App & browser control > Reputation-based protection settings
 .DESCRIPTION
     Standardized for WinAuto.
-    Sets ShellSmartScreenLevel to Warn (or RequireAdmin) in HKLM registry and calls Set-MpPreference.
+    Sets SmartScreenEnabled to RequireAdmin (or Off on -Reverse) in HKLM Explorer registry.
     Standalone version. Includes Reverse Mode (-r).
 .PARAMETER Reverse
     (Alias: -r) Reverses the setting (Disables SmartScreen).
@@ -1194,7 +1170,6 @@ function Invoke-WA_SetSmartScreenReg {
     )
     Write-Header "SMARTSCREEN FILTER (REG)"
     $val = if ($Reverse) { "Off" } else { "RequireAdmin" }
-    $mpVal = if ($Reverse) { $false } else { $true }
     try {
         Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" -Name "SmartScreenEnabled" -Value $val -Type String -Force -ErrorAction Stop
         Write-LeftAligned "$FGCyan$Char_HeavyCheck SmartScreen Filter Registry keys set.$Reset"
@@ -1225,25 +1200,15 @@ function Invoke-WA_SetVirusThreatProtectReg {
     )
     Write-Header "VIRUS THREAT PROTECTION (REG)"
 
-    # Non-policy Defender key only — the Policies\Microsoft\Windows Defender path
+    # Non-policy Defender key only -- the Policies\Microsoft\Windows Defender path
     # would lock Windows Security's Real-Time Protection toggle as "managed by
     # your organization." Set-MpPreference already applies the effect.
     # A prior run of the old version may have left that Policies value behind,
-    # which locks the toggle regardless of what this does now — remove it.
+    # which locks the toggle regardless of what this does now -- remove it.
     Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" -Name "DisableRealtimeMonitoring" -Force -ErrorAction SilentlyContinue
 
     # --- PRE-CHECK: 3RD PARTY AV ---
-    $avName = $null
-    try {
-        $avList = Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntivirusProduct -ErrorAction SilentlyContinue
-        foreach ($av in $avList) {
-            if ($av.displayName -and $av.displayName -notmatch "Windows Defender" -and $av.displayName -notmatch "Microsoft Defender Antivirus") {
-                $avName = $av.displayName
-                break
-            }
-        }
-    }
-    catch {}
+    $avName = Get-ThirdPartyAV
     if ($avName) {
         Write-LeftAligned "$FGGray[-] Real-Time Protection managed by $avName.$Reset"
         return
@@ -1320,18 +1285,9 @@ function Invoke-WA_SetKernelModeReg {
 function Invoke-WA_SetSmartScreen {
     # UI Location: Windows Security > App & browser control > Reputation-based protection settings (same as SetSmartScreenReg)
     Write-Header "SMARTSCREEN FILTER (UIA)"
-    
+
     # UIA Preparation
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    if (-not (Initialize-UIAutomation)) { return }
 
     # 1. Launch Windows Security at App & Browser Control
     Write-LeftAligned "Opening Windows Security..."
@@ -1343,9 +1299,9 @@ function Invoke-WA_SetSmartScreen {
     $timeout = 10
     $startTime = Get-Date
     $window = $null
-    
+
     Write-LeftAligned "Searching for 'Windows Security' window..."
-    
+
     do {
         $desktop = [System.Windows.Automation.AutomationElement]::RootElement
         $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Windows Security")
@@ -1362,10 +1318,10 @@ function Invoke-WA_SetSmartScreen {
 
         # 3. Search for 'Turn on' button
         $buttonCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Turn on")
-        
+
         # Search Descendants (deep search)
         $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-        
+
         if ($button) {
             try {
                 $invokePattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
@@ -1385,7 +1341,7 @@ function Invoke-WA_SetSmartScreen {
         else {
             Write-LeftAligned "$FGGray No 'Turn on' button found (Already enabled?).$Reset"
         }
-        
+
         # Close Window
         try {
             $windowPattern = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
@@ -1399,22 +1355,12 @@ function Invoke-WA_SetSmartScreen {
 }
 
 
-
 function Invoke-WA_SetVirusThreatProtect {
     # UI Location: Windows Security > Virus & threat protection > Manage settings
     Write-Header "VIRUS & THREAT PROTECTION (UIA)"
-    
+
     # UIA Preparation
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Global:Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    if (-not (Initialize-UIAutomation)) { return }
 
     # 1. Launch Windows Security
     Write-LeftAligned "Opening Windows Security..."
@@ -1446,16 +1392,16 @@ function Invoke-WA_SetVirusThreatProtect {
         # 3. Search for 'Turn on' (or 'Restart now') button
         $targets = @("Turn on", "Restart now")
         $button = $null
-        
+
         foreach ($t in $targets) {
             $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $t)
             $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-            if ($button) { 
+            if ($button) {
                 Write-LeftAligned "$FGCyan$Global:Char_HeavyCheck Found '$t' button.$Reset"
-                break 
+                break
             }
         }
-        
+
         if ($button) {
             try {
                 $invokePattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
@@ -1475,7 +1421,7 @@ function Invoke-WA_SetVirusThreatProtect {
         else {
             Write-LeftAligned "$FGGray No 'Turn on' button found (Already enabled?).$Reset"
         }
-        
+
         # Close Window
         # Commented out to match standalone behavior - closing might interrupt the click action
         # try {
@@ -1490,14 +1436,13 @@ function Invoke-WA_SetVirusThreatProtect {
 }
 
 
-
 # --- ATTESTATION HELPERS (Global Access) ---
 function Get-ThirdPartyAV {
     try {
         $avList = Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntivirusProduct -ErrorAction Stop
         foreach ($av in $avList) {
             # 397568 is typical implementation for Defender, but name check is robust
-            if ($av.displayName -and $av.displayName -notmatch "Windows Defender" -and $av.displayName -notmatch "Microsoft Defender ") {
+            if ($av.displayName -and $av.displayName -notmatch "Windows Defender" -and $av.displayName -notmatch "Microsoft Defender") {
                 return $av.displayName
             }
         }
@@ -1505,8 +1450,12 @@ function Get-ThirdPartyAV {
     return $null
 }
 
-function Test-Reg { param($P, $N, $V) try { (Get-ItemProperty $P $N -EA 0).$N -eq $V } catch { $false } }
-function Get-RegDefault { param($P) try { (Get-ItemProperty $P -Name "(default)" -EA 0)."(default)" } catch { $null } }
+function Test-Reg {
+    param([string]$P, [string]$N, $V)
+    $val = Get-RegistryValue -Path $P -Name $N
+    if ($null -eq $val) { return $false }
+    return ($val -eq $V)
+}
 
 function Test-FirewallCompliant {
     # Get-NetFirewallProfile is CIM-backed and occasionally throws transiently under load; retry before reporting non-compliant.
@@ -1517,18 +1466,100 @@ function Test-FirewallCompliant {
     return $false
 }
 
+function Get-WinAutoSystemState {
+    $s_RT = $false; $s_PUA = $false; $s_FW = $false; $s_SS = $false
+    $avName = Get-ThirdPartyAV
+    if ($avName) {
+        $s_RT = "GreyOut"
+        $s_PUA = "GreyOut"
+        $s_SS = "GreyOut"
+    }
+    else {
+        try {
+            $mp = Get-MpPreference -ErrorAction SilentlyContinue
+            if ($null -ne $mp) {
+                $s_RT = $mp.DisableRealtimeMonitoring -eq $false
+                $s_PUA = $mp.PUAProtection -eq 1
+            }
+        }
+        catch {
+            Write-Log -Message "[Discovery] Defender check: $_" -Level "WARN"
+        }
+        $s_SS = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
+    }
+
+    try { $s_FW = Test-FirewallCompliant } catch { Write-Log -Message "[Discovery] Firewall check: $_" -Level "WARN"; $s_FW = $false }
+
+    $edgeVal = Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)"
+    $s_Edge = if ($edgeVal -eq 1) { $true } else { "GreyOut" }
+    $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
+    $s_Ctx = if (Test-Path $ctxPath) { (Get-RegistryValue $ctxPath "(default)") -eq "" } else { $false }
+
+    $s_NetBIOS = $(try {
+        $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPEnabled })
+        $disabledCount = 0
+        foreach ($adapter in $adapters) {
+            $regPath = "HKLM:\System\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$($adapter.SettingID)"
+            $regVal = Get-RegistryValue -Path $regPath -Name "NetbiosOptions"
+            if ($regVal -eq 2 -or $adapter.TcpipNetbiosOptions -eq 2) { $disabledCount++ }
+        }
+        $adapters.Count -gt 0 -and $disabledCount -eq $adapters.Count
+    } catch { Write-Log -Message "[Discovery] NetBIOS check: $_" -Level "WARN"; $false })
+
+    $s_RebootPending = $(
+        (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") -or
+        (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") -or
+        ($null -ne (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager" -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue))
+    )
+
+    return [PSCustomObject]@{
+        RT            = $s_RT
+        PUA           = $s_PUA
+        FW            = $s_FW
+        SS            = $s_SS
+        Edge          = $s_Edge
+        Mem           = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 1
+        Kern          = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks" "Enabled" 1
+        LSA           = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" "RunAsPPL" 1
+        Task          = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "SearchboxTaskbarMode" 3
+        View          = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0
+        MU            = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "AllowMUUpdateService" 1
+        GetMe         = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "IsExpedited" 1
+        Metered       = (Get-WinAutoLastRun -Module "MeteredUpdates") -ne "Never"
+        ARSO          = (Get-WinAutoLastRun -Module "ARSOOptOut") -ne "Never"
+        Rest          = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "RestartNotificationsAllowed2" 1
+        Pers          = Test-Reg "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "RestartApps" 1
+        Ctx           = $s_Ctx
+        PSTrans       = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription" "EnableTranscripting" 1
+        Telemetry     = (Get-WinAutoLastRun -Module "Telemetry") -ne "Never"
+        LLMNR         = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient" "EnableMulticast" 0
+        PSScript      = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" "EnableScriptBlockLogging" 1
+        PSModule      = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging" "EnableModuleLogging" 1
+        NetBIOS       = $s_NetBIOS
+        ShowExt       = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "HideFileExt" 0
+        ShowHidden    = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Hidden" 1
+        StoreSS       = Test-Reg "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppHost" "EnableWebContentEvaluation" 1
+        Phish         = (Get-WinAutoLastRun -Module "PhishingProtection") -ne "Never"
+        HideAdmin     = Test-Reg "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" "Administrator" 0
+        AdvID         = Test-Reg "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo" "Enabled" 0
+        Anim          = Test-Reg "HKCU:\Control Panel\Desktop\WindowMetrics" "MinAnimate" "0"
+        VisFX         = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" "VisualFXSetting" 2
+        RebootPending = $s_RebootPending
+    }
+}
+
 function Sync-ToggleStates {
     param($s_Ctx, $s_Task, $s_View)
-    $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
-    $currentCtx = if (Test-Path $ctxPath) { (Get-RegistryValue $ctxPath "(default)") -eq "" } else { $false }
-    $currentTask = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "SearchboxTaskbarMode" 3
-    $currentView = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0
 
-    if ($currentCtx -ne $s_Ctx) { $Global:Toggle_ClassicMenu = 0 }
-    if ($currentTask -ne $s_Task) { $Global:Toggle_TaskbarSearch = 0 }
-    if ($currentView -ne $s_View) { $Global:Toggle_TaskView = 0 }
-    
     # Reset all options to default settings after execution
+    $Global:Toggle_ClassicMenu = 0
+    $Global:Toggle_TaskbarSearch = 0
+    $Global:Toggle_TaskView = 0
+    $Global:Toggle_MaintUpdate = 0
+    $Global:Toggle_MaintDisk = 0
+    $Global:Toggle_MaintCleanup = 0
+    $Global:Toggle_MaintSFC = 0
+
     $Global:Toggle_MicrosoftUpd = 1
     $Global:Toggle_GetMeUpToDate = 0
 
@@ -1563,7 +1594,6 @@ function Sync-ToggleStates {
 
     # Background-only fallbacks
     $Global:Toggle_SmartScreenReg = 0
-    $Global:Toggle_SmartScreenUIA = 0
 }
 
 
@@ -1576,17 +1606,17 @@ function Invoke-WA_SystemPreCheck {
     $uptime = (Get-Date) - $os.LastBootUpTime
     $color = & { if ($uptime.Days -gt 7) { $FGRed } else { $FGWhite } }
     Write-LeftAligned "$FGWhite Uptime: $color$($uptime.Days) days$Reset"
-    
+
     $drive = Get-Volume -DriveLetter C
     $freeGB = [math]::Round($drive.SizeRemaining / 1GB, 2)
     $dColor = & { if ($freeGB -lt 10) { $FGRed } else { $FGWhite } }
     Write-LeftAligned "$FGWhite Free Space (C:): $dColor$freeGB GB$Reset"
-    
+
     $pending = $false
     if (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") { $pending = $true }
-    if ($pending) { Write-LeftAligned "$FGRed$Char_Warn REBOOT PENDING$Reset" } 
+    if ($pending) { Write-LeftAligned "$FGRed$Char_Warn REBOOT PENDING$Reset" }
     else { Write-LeftAligned "$FGCyan$Char_BallotCheck System Ready$Reset" }
-    
+
     $res = Invoke-AnimatedPause -Timeout 5
     if ($res.VirtualKeyCode -eq 27) { throw "UserCancelled" }
 }
@@ -1596,16 +1626,7 @@ function Invoke-WA_WindowsUpdate {
     Write-Header "WINDOWS UPDATE SCAN"
 
     # UIA Preparation
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    if (-not (Initialize-UIAutomation)) { return }
 
     Write-Host ""
     Write-Centered "$Global:Char_EnDash STORE & SETTINGS $Global:Char_EnDash" -Width 52 -Color "$Bold$FGWhite"
@@ -1637,7 +1658,14 @@ function Invoke-WA_WindowsUpdate {
 
     if ($settingsWindow) {
         try { $settingsWindow.SetFocus() } catch {}
-        Start-Sleep -Seconds 3
+        Set-WinAutoForeground -Window $settingsWindow
+
+        # Do NOT auto-click "Restart now" -- rebooting mid-script would abort
+        # Store updates, LastRun timestamps, and post-run audit generation.
+        $restartBtn = Get-UIAElement -Parent $settingsWindow -AutomationId "SystemSettings_MusUpdate_RestartNow_Button" -Scope "Descendants" -TimeoutSeconds 1
+        if ($restartBtn) {
+            Write-LeftAligned "$FGCyan$Char_Warn Updates are pending a restart (skipping auto-reboot).$Reset"
+        }
 
         $targetButtons = @(
             @{ Name = "Check for updates"; Id = "SystemSettings_MusUpdate_CheckForUpdates_Button" },
@@ -1645,7 +1673,6 @@ function Invoke-WA_WindowsUpdate {
             @{ Name = "Check for updates"; Id = "Check for updates" },
             @{ Name = "Download & install all"; Id = "SystemSettings_MusUpdate_DownloadAndInstallAll_Button" },
             @{ Name = "Install all"; Id = "SystemSettings_MusUpdate_InstallAll_Button" },
-            @{ Name = "Restart now"; Id = "SystemSettings_MusUpdate_RestartNow_Button" },
             @{ Name = "Resume updates"; Id = "SystemSettings_MusUpdate_ResumeUpdates_Button" },
             @{ Name = "Retry all"; Id = "" },
             @{ Name = "Retry"; Id = "" },
@@ -1678,13 +1705,13 @@ function Invoke-WA_WindowsUpdate {
             }
         }
 
-        # Priority 3: Fuzzy search (Search for ANY button containing "update", "check", "install", or "retry")
+        # Priority 3: Safe fuzzy search (exclude pause/history/restart/advanced buttons)
         if (-not $buttonFound) {
             Write-LeftAligned "$FGGray Primary buttons not found. Attempting fuzzy search...$Reset"
             $allButtons = $settingsWindow.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
             foreach ($btn in $allButtons) {
                 $n = $btn.Current.Name
-                if ($n -match "update" -or $n -match "check" -or $n -match "install" -or $n -match "retry") {
+                if (($n -match "check.*update|download.*install|install all|resume update|retry") -and ($n -notmatch "pause|history|advanced|active hours|restart|uninstall|delivery|recovery")) {
                     if (Invoke-UIAElement -Element $btn) {
                         Write-LeftAligned "$FGCyan$Char_HeavyCheck Clicked '$n' (Fuzzy)$Reset"
                         $buttonFound = $true; break
@@ -1705,7 +1732,7 @@ function Invoke-WA_WindowsUpdate {
 
     if ($storeWindow) {
         try { $storeWindow.SetFocus() } catch {}
-        Start-Sleep -Seconds 2
+        Set-WinAutoForeground -Window $storeWindow
 
         $buttonTexts = @("Get updates", "Check for updates", "Update all")
         $buttonFound = $false
@@ -1725,8 +1752,6 @@ function Invoke-WA_WindowsUpdate {
 }
 
 
-
-
 # --- MODULE HANDLERS ---
 
 function Invoke-WinAutoConfiguration {
@@ -1736,65 +1761,17 @@ function Invoke-WinAutoConfiguration {
     Write-LeftAligned "$FGGray Last Run: $FGWhite$lastRun$Reset"
 
     # Status discovery before execution
-    $s_RT = $null; $s_PUA = $null; $s_FW = $null; $s_SS = $null
-    try { 
-        $avName = Get-ThirdPartyAV; $mp = Get-MpPreference -EA 0
-        if ($avName) { 
-            $s_RT = "GreyOut"; $s_PUA = "GreyOut"; $s_SS = "GreyOut" 
-        } else { 
-            $s_RT = $mp.DisableRealtimeMonitoring -eq $false
-            $s_PUA = $mp.PUAProtection -eq 1
-            $s_SS = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
-          }
-    } catch { Write-Log -Message "[Discovery] Defender check: $_" -Level "WARN"; $s_RT = $false; $s_PUA = $false; $s_SS = $false }
-    try { $s_FW = Test-FirewallCompliant } catch { Write-Log -Message "[Discovery] Firewall check: $_" -Level "WARN"; $s_FW = $false }
-    $s_Mem = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 1
-    $s_Kern = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks" "Enabled" 1
-    $s_LSA = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" "RunAsPPL" 1
-    $s_Task = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "SearchboxTaskbarMode" 3
-    $s_View = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0
-    $s_MU = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "AllowMUUpdateService" 1
-    $s_GetMe = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "IsExpedited" 1
-    $s_Metered = (Get-WinAutoLastRun -Module "MeteredUpdates") -ne "Never"
-    $s_ARSO = (Get-WinAutoLastRun -Module "ARSOOptOut") -ne "Never"
-    $s_Rest = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "RestartNotificationsAllowed2" 1
-    $s_Pers = Test-Reg "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "RestartApps" 1
-    $edgeVal = Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)"
-    $s_Edge = if ($edgeVal -eq 1) { $true } else { "GreyOut" }
-    $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
-    $s_Ctx = if (Test-Path $ctxPath) { (Get-RegistryValue $ctxPath "(default)") -eq "" } else { $false }
-
-    # Extra configs status check
-    $s_PSTrans = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription" "EnableTranscripting" 1
-    $s_Telemetry = (Get-WinAutoLastRun -Module "Telemetry") -ne "Never"
-    $s_LLMNR = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient" "EnableMulticast" 0
-    $s_PSScript = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" "EnableScriptBlockLogging" 1
-    $s_PSModule = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging" "EnableModuleLogging" 1
-    $s_NetBIOS = $(try {
-        $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPEnabled })
-        $disabledCount = 0
-        foreach ($adapter in $adapters) {
-            $regPath = "HKLM:\System\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$($adapter.SettingID)"
-            $regVal = Get-RegistryValue -Path $regPath -Name "NetbiosOptions"
-            if ($regVal -eq 2 -or $adapter.TcpipNetbiosOptions -eq 2) { $disabledCount++ }
-        }
-        $adapters.Count -gt 0 -and $disabledCount -eq $adapters.Count
-    } catch { Write-Log -Message "[Discovery] NetBIOS check: $_" -Level "WARN"; $false })
-    $s_ShowExt = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "HideFileExt" 0
-    $s_ShowHidden = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Hidden" 1
-
-    # Extended hardening status check (security_audit.json parity)
-    $s_StoreSS = Test-Reg "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppHost" "EnableWebContentEvaluation" 1
-    $s_Phish = (Get-WinAutoLastRun -Module "PhishingProtection") -ne "Never"
-    $s_HideAdmin = Test-Reg "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" "Administrator" 0
-    $s_AdvID = Test-Reg "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo" "Enabled" 0
-    $s_Anim = Test-Reg "HKCU:\Control Panel\Desktop\WindowMetrics" "MinAnimate" "0"
-    $s_VisFX = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" "VisualFXSetting" 2
-    $s_RebootPending = $(
-        (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") -or
-        (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") -or
-        ($null -ne (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager" -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue))
-    )
+    $st = Get-WinAutoSystemState
+    $s_RT = $st.RT; $s_PUA = $st.PUA; $s_FW = $st.FW; $s_SS = $st.SS
+    $s_Mem = $st.Mem; $s_Kern = $st.Kern; $s_LSA = $st.LSA
+    $s_Task = $st.Task; $s_View = $st.View; $s_MU = $st.MU; $s_GetMe = $st.GetMe
+    $s_Metered = $st.Metered; $s_ARSO = $st.ARSO; $s_Rest = $st.Rest; $s_Pers = $st.Pers
+    $s_Edge = $st.Edge; $s_Ctx = $st.Ctx
+    $s_PSTrans = $st.PSTrans; $s_Telemetry = $st.Telemetry; $s_LLMNR = $st.LLMNR
+    $s_PSScript = $st.PSScript; $s_PSModule = $st.PSModule; $s_NetBIOS = $st.NetBIOS
+    $s_ShowExt = $st.ShowExt; $s_ShowHidden = $st.ShowHidden
+    $s_StoreSS = $st.StoreSS; $s_Phish = $st.Phish; $s_HideAdmin = $st.HideAdmin
+    $s_AdvID = $st.AdvID; $s_Anim = $st.Anim; $s_VisFX = $st.VisFX; $s_RebootPending = $st.RebootPending
 
     # SmartRun re-applies default-enabled settings only once every 30 days,
     # regardless of their current compliance state. "Get Updates" is the only
@@ -1808,7 +1785,6 @@ function Invoke-WinAutoConfiguration {
         Write-LeftAligned "$FGCyan$Global:Char_CheckMark Less than 30 days since the last full run. Skipping Configuration phase.$Reset"
         Write-Boundary
         Write-Centered "$FGCyan CONFIGURATION COMPLETE $Reset" -Width 52
-        Set-WinAutoLastRun -Module "Configuration"
         Start-Sleep -Seconds 2
         return
     }
@@ -1817,13 +1793,20 @@ function Invoke-WinAutoConfiguration {
 
     # Helper: in SmartRun, a step only runs if it's default-enabled (ToggleValue)
     # AND the 30-day gate is open; in ManualMode, a step runs whenever toggled on.
+    # For optional (default-OFF) steps marked -Reversible, toggling an already-compliant
+    # step in ManualMode invokes -ReverseScript to restore the opposite/default state.
     function Invoke-Smart {
-        param($Script, $Status, $ToggleValue = 1)
+        param($Script, $Status, $ToggleValue = 1, [scriptblock]$ReverseScript = $null)
         Test-PauseRequest
         $run = if ($SmartRun) { ($ToggleValue -eq 1) -and $thirtyDayGateOpen } else { $ToggleValue -eq 1 }
 
         if ($run) {
-            & $Script
+            if (-not $SmartRun -and $null -ne $ReverseScript -and $Status -eq $true) {
+                & $ReverseScript
+            }
+            else {
+                & $Script
+            }
         } else {
             if ($SmartRun -and ($ToggleValue -eq 1)) {
                 Write-LeftAligned "$FGCyan$Global:Char_CheckMark Skipping $($Script.ToString().Replace('Invoke-WA_','')) (Last full run < 30 days ago).$Reset"
@@ -1835,11 +1818,11 @@ function Invoke-WinAutoConfiguration {
     Invoke-Smart { Invoke-WA_SetMemoryInteg } $s_Mem $Global:Toggle_MemoryInteg
     Invoke-Smart { Invoke-WA_SetLocalSecurity } $s_LSA $Global:Toggle_LocalSecurity
     Invoke-Smart { Invoke-WA_SetFirewallON } $s_FW $Global:Toggle_FirewallON
-    
+
     # Real-Time Protection - Registry (default step)
     Invoke-Smart { Invoke-WA_SetVirusThreatProtectReg } $s_RT $Global:Toggle_RealTimeProt
     # Real-Time Protection - Windows Security UI (optional; user-selected, off by default)
-    $s_RT_check = $(try { (Get-MpPreference -EA 0).DisableRealtimeMonitoring -eq $false } catch { $false })
+    $s_RT_check = $(try { (Get-MpPreference -ErrorAction SilentlyContinue).DisableRealtimeMonitoring -eq $false } catch { $false })
     Invoke-Smart { Invoke-WA_SetVirusThreatProtect } $s_RT_check $Global:Toggle_RealTimeProtUI
 
     # Kernel Stack (attempt registry first, fallback to UIA)
@@ -1849,10 +1832,11 @@ function Invoke-WinAutoConfiguration {
         Invoke-Smart { Invoke-WA_SetKernelMode } $s_Kern_check 1
     }
 
-    # SmartScreen Filter (Background run, registry first, fallback to UIA)
-    Invoke-Smart { Invoke-WA_SetSmartScreenReg } $s_SS $Global:Toggle_SmartScreenReg
+    # SmartScreen Filter (Background run, registry first, fallback to UIA when enabling)
+    $reversingSS = (-not $SmartRun -and $Global:Toggle_SmartScreenReg -eq 1 -and $s_SS -eq $true)
+    Invoke-Smart { Invoke-WA_SetSmartScreenReg } $s_SS $Global:Toggle_SmartScreenReg -ReverseScript { Invoke-WA_SetSmartScreenReg -Reverse }
     $s_SS_check = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
-    if ($Global:Toggle_SmartScreenReg -eq 1 -and -not $s_SS_check) {
+    if ($Global:Toggle_SmartScreenReg -eq 1 -and -not $reversingSS -and -not $s_SS_check) {
         Invoke-Smart { Invoke-WA_SetSmartScreen } $s_SS_check 1
     }
 
@@ -1862,40 +1846,38 @@ function Invoke-WinAutoConfiguration {
     # PUA Edge (Edge SmartScreen PUA downloads block)
     Invoke-Smart { Invoke-WA_SetPUABlockDLs } $s_Edge $Global:Toggle_PUABlockDLs
 
-    # Extra security hardening (Disabled by default)
-    Invoke-Smart { Invoke-WA_SetPSTranscription } $s_PSTrans $Global:Toggle_PSTranscription
-    Invoke-Smart { Invoke-WA_SetTelemetry } $s_Telemetry $Global:Toggle_Telemetry
-    Invoke-Smart { Invoke-WA_SetLLMNR } $s_LLMNR $Global:Toggle_LLMNR
-    Invoke-Smart { Invoke-WA_SetPSScriptBlock } $s_PSScript $Global:Toggle_PSScriptBlock
-    Invoke-Smart { Invoke-WA_SetPSModuleLogging } $s_PSModule $Global:Toggle_PSModuleLogging
-    Invoke-Smart { Invoke-WA_SetNetBIOS } $s_NetBIOS $Global:Toggle_NetBIOS
+    # Extra security hardening (Optional / default-OFF; reversible in ManualMode)
+    Invoke-Smart { Invoke-WA_SetPSTranscription } $s_PSTrans $Global:Toggle_PSTranscription -ReverseScript { Invoke-WA_SetPSTranscription -Reverse }
+    Invoke-Smart { Invoke-WA_SetTelemetry } $s_Telemetry $Global:Toggle_Telemetry -ReverseScript { Invoke-WA_SetTelemetry -Reverse }
+    Invoke-Smart { Invoke-WA_SetLLMNR } $s_LLMNR $Global:Toggle_LLMNR -ReverseScript { Invoke-WA_SetLLMNR -Reverse }
+    Invoke-Smart { Invoke-WA_SetPSScriptBlock } $s_PSScript $Global:Toggle_PSScriptBlock -ReverseScript { Invoke-WA_SetPSScriptBlock -Reverse }
+    Invoke-Smart { Invoke-WA_SetPSModuleLogging } $s_PSModule $Global:Toggle_PSModuleLogging -ReverseScript { Invoke-WA_SetPSModuleLogging -Reverse }
+    Invoke-Smart { Invoke-WA_SetNetBIOS } $s_NetBIOS $Global:Toggle_NetBIOS -ReverseScript { Invoke-WA_SetNetBIOS -Reverse }
 
     # Extended hardening (security_audit.json parity)
     Invoke-Smart { Invoke-WA_SetStoreSmartScreen } $s_StoreSS $Global:Toggle_StoreSmartScreen
     Invoke-Smart { Invoke-WA_SetPhishingProtection } $s_Phish $Global:Toggle_PhishingProtection
-    Invoke-Smart { Invoke-WA_SetHideAdmin } $s_HideAdmin $Global:Toggle_HideAdmin
-    Invoke-Smart { Invoke-WA_SetAdvertisingID } $s_AdvID $Global:Toggle_AdvertisingID
+    Invoke-Smart { Invoke-WA_SetHideAdmin } $s_HideAdmin $Global:Toggle_HideAdmin -ReverseScript { Invoke-WA_SetHideAdmin -Reverse }
+    Invoke-Smart { Invoke-WA_SetAdvertisingID } $s_AdvID $Global:Toggle_AdvertisingID -ReverseScript { Invoke-WA_SetAdvertisingID -Reverse }
 
-    # 3. UI & Performance
+    # 3. UI & Performance (Explorer restarted once below via -SkipExplorerRestart)
     Test-PauseRequest
     if (-not $SmartRun) {
         if ($Global:Toggle_ClassicMenu -eq 1) {
-            if ($s_Ctx) { Invoke-WA_SetClassicMenu -Reverse }
-            else { Invoke-WA_SetClassicMenu }
+            if ($s_Ctx) { Invoke-WA_SetClassicMenu -Reverse -SkipExplorerRestart }
+            else { Invoke-WA_SetClassicMenu -SkipExplorerRestart }
         }
 
         if ($Global:Toggle_TaskbarSearch -eq 1) {
-            if ($s_Task) { Invoke-WA_SetTaskbarSearch -Reverse }
-            else { Invoke-WA_SetTaskbarSearch }
+            if ($s_Task) { Invoke-WA_SetTaskbarSearch -Reverse -SkipExplorerRestart }
+            else { Invoke-WA_SetTaskbarSearch -SkipExplorerRestart }
         }
 
         if ($Global:Toggle_TaskView -eq 1) {
-            if ($s_View) { Invoke-WA_SetTaskViewOFF -Reverse }
-            else { Invoke-WA_SetTaskViewOFF }
+            if ($s_View) { Invoke-WA_SetTaskViewOFF -Reverse -SkipExplorerRestart }
+            else { Invoke-WA_SetTaskViewOFF -SkipExplorerRestart }
         }
-    }
-    # Extra UI toggles (Show Extensions, Show Hidden, Animations, Visual Effects)
-    if (-not $SmartRun) {
+
         if ($Global:Toggle_ShowExtensions -eq 1) {
             if ($s_ShowExt) { Invoke-WA_SetShowExtensions -Reverse }
             else { Invoke-WA_SetShowExtensions }
@@ -1920,14 +1902,14 @@ function Invoke-WinAutoConfiguration {
     }
     # 4. Updates & Persistence
 
-    Invoke-Smart { Invoke-WA_SetGetMeUpToDate } $s_GetMe $Global:Toggle_GetMeUpToDate
+    Invoke-Smart { Invoke-WA_SetGetMeUpToDate } $s_GetMe $Global:Toggle_GetMeUpToDate -ReverseScript { Invoke-WA_SetGetMeUpToDate -Reverse }
     Invoke-Smart { Invoke-WA_SetMicrosoftUpd } $s_MU $Global:Toggle_MicrosoftUpd
     Invoke-Smart { Invoke-WA_SetRestartIsReq } $s_Rest $Global:Toggle_RestartIsReq
     Invoke-Smart { Invoke-WA_SetRestartApps } $s_Pers $Global:Toggle_RestartApps
-    Invoke-Smart { Invoke-WA_SetMeteredUpdates } $s_Metered $Global:Toggle_MeteredUpdates
-    Invoke-Smart { Invoke-WA_SetARSOOptOut } $s_ARSO $Global:Toggle_ARSOOptOut
+    Invoke-Smart { Invoke-WA_SetMeteredUpdates } $s_Metered $Global:Toggle_MeteredUpdates -ReverseScript { Invoke-WA_SetMeteredUpdates -Reverse }
+    Invoke-Smart { Invoke-WA_SetARSOOptOut } $s_ARSO $Global:Toggle_ARSOOptOut -ReverseScript { Invoke-WA_SetARSOOptOut -Reverse }
 
-    # Explorer Refresh
+    # Explorer Refresh (single restart for all UI toggles)
     $runRefresh = $false
     if (-not $SmartRun) {
         if ($Global:Toggle_ClassicMenu -ne 0 -or $Global:Toggle_TaskbarSearch -ne 0 -or $Global:Toggle_TaskView -ne 0 -or $Global:Toggle_ShowExtensions -ne 0 -or $Global:Toggle_ShowHidden -ne 0 -or $Global:Toggle_UIAnimations -ne 0 -or $Global:Toggle_VisualEffects -ne 0) {
@@ -1942,40 +1924,41 @@ function Invoke-WinAutoConfiguration {
         if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
     }
 
-    # Post-execution audit generation
+    # Post-execution audit generation (re-read live state after changes)
     try {
+        $post = Get-WinAutoSystemState
         $auditData = @{
-            MicrosoftUpdate = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "AllowMUUpdateService" 1
-            RestartNotifications = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "RestartNotificationsAllowed2" 1
-            AppRestartPersist = Test-Reg "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "RestartApps" 1
-            PSTranscription = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription" "EnableTranscripting" 1
-            WindowsTelemetry = $s_Telemetry
-            LLMNRConfiguration = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient" "EnableMulticast" 0
-            PSScriptBlockLog = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" "EnableScriptBlockLogging" 1
-            PSModuleLogging = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging" "EnableModuleLogging" 1
-            NetBIOS = $s_NetBIOS
-            RealTimeProtection = $(try { (Get-MpPreference -ErrorAction SilentlyContinue).DisableRealtimeMonitoring -eq $false } catch { $false })
-            PUAProtection = $(try { (Get-MpPreference -ErrorAction SilentlyContinue).PUAProtection -eq 1 } catch { $false })
-            PUAProtectionEdge = $(if ((Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)") -eq 1) { $true } else { $false })
-            MemoryIntegrity = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 1
-            KernelStackProtection = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks" "Enabled" 1
-            LSAProtection = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" "RunAsPPL" 1
-            WindowsFirewall = $(try { Test-FirewallCompliant } catch { $false })
-            ClassicContextMenu = $s_Ctx
-            TaskbarSearchBox = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "SearchboxTaskbarMode" 3
-            TaskViewToggle = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0
-            ShowFileExtensions = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "HideFileExt" 0
-            ShowHiddenFiles = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Hidden" 1
-            SmartScreenFilter = $s_SS
-            StoreSmartScreen = $s_StoreSS
-            PhishingProtection = $s_Phish
-            HideAdminAccount = $s_HideAdmin
-            AdvertisingID = $s_AdvID
-            MeteredUpdates = $s_Metered
-            AutoRestartSignOn = $s_ARSO
-            UIAnimations = $s_Anim
-            VisualEffects = $s_VisFX
-            RebootPending = $s_RebootPending
+            MicrosoftUpdate = $post.MU
+            RestartNotifications = $post.Rest
+            AppRestartPersist = $post.Pers
+            PSTranscription = $post.PSTrans
+            WindowsTelemetry = $post.Telemetry
+            LLMNRConfiguration = $post.LLMNR
+            PSScriptBlockLog = $post.PSScript
+            PSModuleLogging = $post.PSModule
+            NetBIOS = $post.NetBIOS
+            RealTimeProtection = ($post.RT -eq $true)
+            PUAProtection = ($post.PUA -eq $true)
+            PUAProtectionEdge = ($post.Edge -eq $true)
+            MemoryIntegrity = $post.Mem
+            KernelStackProtection = $post.Kern
+            LSAProtection = $post.LSA
+            WindowsFirewall = $post.FW
+            ClassicContextMenu = $post.Ctx
+            TaskbarSearchBox = $post.Task
+            TaskViewToggle = $post.View
+            ShowFileExtensions = $post.ShowExt
+            ShowHiddenFiles = $post.ShowHidden
+            SmartScreenFilter = ($post.SS -eq $true)
+            StoreSmartScreen = $post.StoreSS
+            PhishingProtection = $post.Phish
+            HideAdminAccount = $post.HideAdmin
+            AdvertisingID = $post.AdvID
+            MeteredUpdates = $post.Metered
+            AutoRestartSignOn = $post.ARSO
+            UIAnimations = $post.Anim
+            VisualEffects = $post.VisFX
+            RebootPending = $post.RebootPending
             Timestamp = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
         }
         $auditPath = Join-Path $Global:WinAutoLogDir "winauto_audit.json"
@@ -2000,27 +1983,28 @@ function Invoke-WinAutoMaintenance {
     Write-LeftAligned "$FGGray Last Run: $FGWhite$lastRun$Reset"
 
     # "Get Updates" always runs, every time the script runs. Every other
-    # maintenance step runs only if it's default-enabled (ToggleValue) AND
-    # the 30-day gate is open (see Get-WinAutoLastRun -Module "WinAuto").
-    $lastFullRun = Get-WinAutoLastRun -Module "WinAuto"
-    $daysSinceLastRun = if ($lastFullRun -eq "Never") { [int]::MaxValue } else { try { ((Get-Date) - (Get-Date $lastFullRun)).Days } catch { [int]::MaxValue } }
-    $thirtyDayGateOpen = $daysSinceLastRun -gt 30
-
+    # maintenance step runs in SmartRun whenever its own LastRun_$Key is > 30
+    # days old (or "Never"), so Get Updates runs do not starve overdue tasks.
     function Test-RunNeeded {
         param($Key, [int]$ToggleValue = 0)
         if ($Global:Toggle_MaintainForced -eq 1) { return $true }
-        if ($Key -eq "Maintenance_WinUpdate") { return $true }
-        if (-not $SmartRun) {
-            $anyToggled = ($Global:Toggle_MaintUpdate -eq 1 -or $Global:Toggle_MaintDisk -eq 1 -or $Global:Toggle_MaintCleanup -eq 1 -or $Global:Toggle_MaintSFC -eq 1)
-            if (-not $anyToggled) { return $true }
-            return $ToggleValue -eq 1
-        }
-        if ($ToggleValue -ne 1) { return $false }
-        if (-not $thirtyDayGateOpen) {
-            Write-LeftAligned "$FGCyan$Global:Char_CheckMark Skipping $Key (Last full run < 30 days ago).$Reset"
+        if ($SmartRun) {
+            if ($Key -eq "Maintenance_WinUpdate") { return $true }
+            if ($ToggleValue -eq 1) { return $true }
+            $lastKeyRun = Get-WinAutoLastRun -Module $Key
+            if ($lastKeyRun -eq "Never") { return $true }
+            $daysSinceKey = try { ((Get-Date) - (Get-Date $lastKeyRun)).Days } catch { [int]::MaxValue }
+            if ($daysSinceKey -gt 30) { return $true }
+            Write-LeftAligned "$FGCyan$Global:Char_CheckMark Skipping $Key (Last ran $daysSinceKey days ago, < 30 day threshold).$Reset"
             return $false
         }
-        return $true
+        $anyToggled = ($Global:Toggle_MaintUpdate -eq 1 -or $Global:Toggle_MaintDisk -eq 1 -or $Global:Toggle_MaintCleanup -eq 1 -or $Global:Toggle_MaintSFC -eq 1)
+        if (-not $anyToggled) {
+            # In CLI -Module Maintenance with no individual toggles, run all 4 tasks;
+            # in interactive ManualMode, do not run un-toggled maintenance tasks.
+            return ($Global:Module -eq "Maintenance")
+        }
+        return ($ToggleValue -eq 1)
     }
 
     try {
@@ -2145,7 +2129,7 @@ function Invoke-WA_SetPUABlockDLs {
             New-Item -Path $edgeKeyPath -Force | Out-Null
         }
         Set-ItemProperty -Path $edgeKeyPath -Name "(default)" -Value $targetEdge -Type DWord -Force
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck  Edge 'Block downloads' is $statusText.$Reset"
 
     }
@@ -2189,12 +2173,12 @@ function Invoke-WA_SetMemoryInteg {
 
         # Set Value
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force -ErrorAction Stop
-    
+
         # Add Tracking Keys (if enabling)
         if (-not $Reverse) {
             Set-ItemProperty -Path $Path -Name "WasEnabledBy" -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue
         }
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck  Memory Integrity Registry Key set to $ActionStr.$Reset"
         Write-LeftAligned "$FGCyan$Char_Warn  A system restart is required to take effect.$Reset"
     }
@@ -2229,26 +2213,19 @@ function Invoke-WA_SetKernelMode {
             [switch]$Force
         )
 
-        Set-StrictMode -Version Latest
-        $ErrorActionPreference = 'Stop'
-
-
         # --- MAIN SCRIPT ---
         Write-Header "KERNEL STACK UIA"
-        
+
         # UIA Preparation
-        if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-            try {
-                Add-Type -AssemblyName UIAutomationClient
-                Add-Type -AssemblyName UIAutomationTypes
-            }
-            catch {
-                Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-                return
-            }
+        if (-not (Initialize-UIAutomation)) { return }
+
+        function Write-KernelStatus {
+            param([string]$Text, [string]$Level = "INFO", [string]$Color = $Global:FGGray)
+            Write-Log -Message $Text -Level $Level
+            Write-LeftAligned "${Color}${Text}${Global:Reset}"
         }
 
-        Write-Log "Starting Windows Security Automation (Kernel-mode Stack Protection)..." "Cyan"
+        Write-KernelStatus "Starting Windows Security Automation (Kernel-mode Stack Protection)..." "INFO" $Global:FGCyan
 
         $MaxRetries = 5
         $RetryCount = 0
@@ -2256,60 +2233,59 @@ function Invoke-WA_SetKernelMode {
 
         while (-not $Success -and ($RetryCount -lt $MaxRetries)) {
             $RetryCount++
-        
-            # 1. Launch / Relaunch Windows Security
-            Write-Log "Launching Windows Security (Iteration $RetryCount)..." "Gray"
-        
-            Start-SecHealthUI
 
+            # 1. Launch / Relaunch Windows Security
+            Write-KernelStatus "Launching Windows Security (Iteration $RetryCount)..." "INFO" $Global:FGGray
+
+            Start-SecHealthUI
 
             # 2. Find the Main Window
             $Desktop = [System.Windows.Automation.AutomationElement]::RootElement
             $Window = Get-UIAElement -Parent $Desktop -Name "Windows Security" -ControlType ([System.Windows.Automation.ControlType]::Window) -Scope "Children" -TimeoutSeconds 10
 
             if (-not $Window) {
-                Write-Log "Could not find 'Windows Security' window. Retrying..." "Yellow"
+                Write-KernelStatus "Could not find 'Windows Security' window. Retrying..." "WARN" $Global:FGCyan
                 continue
             }
-            Write-Log "Found 'Windows Security' window." "Green"
+            Write-KernelStatus "Found 'Windows Security' window." "INFO" $Global:FGCyan
             try { $Window.SetFocus() } catch {}
-            # Win32 force-foreground too — SetFocus alone can be flaky on UWP and
+            # Win32 force-foreground too -- SetFocus alone can be flaky on UWP and
             # an inactive window won't render its content into the UIA tree.
             Set-WinAutoForeground -Window $Window
 
             # 3. Navigate to "Device security"
-            Write-Log "Navigating to 'Device security'..." "Gray"
+            Write-KernelStatus "Navigating to 'Device security'..." "INFO" $Global:FGGray
             $DeviceSecBtn = Get-UIAElement -Parent $Window -Name "Device security" -Scope "Descendants" -TimeoutSeconds 5
-        
+
             if ($DeviceSecBtn) {
                 Invoke-UIAElement -Element $DeviceSecBtn | Out-Null
                 Start-Sleep -Seconds 2
             }
             else {
-                Write-Log "Could not find 'Device security' navigation item." "Red"
+                Write-KernelStatus "Could not find 'Device security' navigation item." "WARN" $Global:FGRed
                 continue
             }
 
             # 4. Navigate to "Core isolation details"
-            Write-Log "Navigating to 'Core isolation details'..." "Gray"
+            Write-KernelStatus "Navigating to 'Core isolation details'..." "INFO" $Global:FGGray
             $CoreIsoLink = Get-UIAElement -Parent $Window -Name "Core isolation details" -Scope "Descendants" -TimeoutSeconds 5
-        
+
             if ($CoreIsoLink) {
                 Invoke-UIAElement -Element $CoreIsoLink | Out-Null
                 Start-Sleep -Seconds 2
             }
             else {
-                Write-Log "Could not find 'Core isolation details' link. Checking if already there..." "Yellow"
+                Write-KernelStatus "Could not find 'Core isolation details' link. Checking if already there..." "WARN" $Global:FGGray
             }
 
             # 5. Find Target Toggle
-            Write-Log "Looking for 'Kernel-mode Hardware-enforced Stack Protection' toggle..." "Gray"
+            Write-KernelStatus "Looking for 'Kernel-mode Hardware-enforced Stack Protection' toggle..." "INFO" $Global:FGGray
 
             $Condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Kernel-mode Hardware-enforced Stack Protection")
             $AllElements = $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $Condition)
 
             $TargetToggle = $null
-        
+
             # Priority: CheckBox > Group > Button
             foreach ($El in $AllElements) {
                 $Type = $El.Current.ControlType
@@ -2318,7 +2294,7 @@ function Invoke-WA_SetKernelMode {
                     break
                 }
             }
-        
+
             if (-not $TargetToggle) {
                 foreach ($El in $AllElements) {
                     $Type = $El.Current.ControlType
@@ -2330,22 +2306,22 @@ function Invoke-WA_SetKernelMode {
             }
 
             if ($TargetToggle) {
-                Write-Log "Found Target Element ($($TargetToggle.Current.ControlType.ProgrammaticName)). Checking state..." "Cyan"
+                Write-KernelStatus "Found Target Element ($($TargetToggle.Current.ControlType.ProgrammaticName)). Checking state..." "INFO" $Global:FGCyan
                 $State = Get-UIAToggleState -Element $TargetToggle
-            
+
                 # Determine Desired State based on Reverse logic
                 $DesiredState = if ($Reverse) { 0 } else { 1 }
                 $ActionStr = if ($Reverse) { "OFF" } else { "ON" }
 
                 # Mapping: 0=Off, 1=On, 2=Indeterminate
                 if ($State -eq $DesiredState) {
-                    Write-Log "Feature is already $ActionStr." "Green"
+                    Write-KernelStatus "$Global:Char_HeavyCheck Feature is already $ActionStr." "INFO" $Global:FGCyan
                     $Success = $true
                 }
                 elseif ($null -ne $State) {
                     # State matches 0 or 1 but is not desired
-                    Write-Log "Feature is $(if($State -eq 1){'ON'}else{'OFF'}). Toggling $ActionStr..." "Cyan"
-                 
+                    Write-KernelStatus "Feature is $(if($State -eq 1){'ON'}else{'OFF'}). Toggling $ActionStr..." "INFO" $Global:FGCyan
+
                     $Toggled = $false
                     # Try Toggle Pattern first
                     if (Invoke-UIAElement -Element $TargetToggle) {
@@ -2353,59 +2329,51 @@ function Invoke-WA_SetKernelMode {
                     }
                     else {
                         # Fallback to Invoke (Click) if Toggle fails
-                        Write-Log "Toggle pattern failed. Attempting Invoke (Click)..." "Yellow"
+                        Write-KernelStatus "Toggle pattern failed. Attempting Invoke (Click)..." "WARN" $Global:FGGray
                         try {
                             $Invoke = $TargetToggle.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
                             $Invoke.Invoke()
                             $Toggled = $true
                         }
                         catch {
-                            Write-Log "Invoke pattern also failed." "Red"
+                            Write-KernelStatus "Invoke pattern also failed." "ERROR" $Global:FGRed
                         }
                     }
 
                     if ($Toggled) {
-                        Write-Log "Action triggered. Waiting for update..." "Green"
+                        Write-KernelStatus "Action triggered. Waiting for update..." "INFO" $Global:FGCyan
                         Start-Sleep -Seconds 3
-                     
+
                         $StateAfter = Get-UIAToggleState -Element $TargetToggle
                         if ($StateAfter -eq $DesiredState) {
-                            Write-Log "Successfully verified state is $ActionStr." "Green"
+                            Write-KernelStatus "$Global:Char_HeavyCheck Successfully verified state is $ActionStr." "INFO" $Global:FGCyan
                             $Success = $true
                         }
                         else {
-                            Write-Log "State did not change. This is common if UAC is prompting or a reboot is pending." "Yellow"
+                            Write-KernelStatus "$Global:Char_Warn State did not change. This is common if UAC is prompting or a reboot is pending." "WARN" $Global:FGCyan
                             # We assume success if we clicked it, as we can't automate the UAC prompt easily.
-                            $Success = $true 
+                            $Success = $true
                         }
                     }
                     else {
-                        Write-Log "Failed to interact with the toggle." "Red"
+                        Write-KernelStatus "Failed to interact with the toggle." "ERROR" $Global:FGRed
                     }
                 }
                 else {
                     # No toggle pattern (e.g. Button?)
-                    Write-Log "Toggle state unknown (Element might be a Button). Attempting to Click..." "Yellow"
+                    Write-KernelStatus "Toggle state unknown (Element might be a Button). Attempting to Click..." "WARN" $Global:FGGray
                     Invoke-UIAElement -Element $TargetToggle | Out-Null
                     $Success = $true
                 }
 
             }
             else {
-                Write-Log "Could not find 'Kernel-mode Hardware-enforced Stack Protection' toggle. Feature might not be supported on this hardware." "Red"
-                $Success = $true 
+                Write-KernelStatus "Could not find 'Kernel-mode Hardware-enforced Stack Protection' toggle. Feature might not be supported on this hardware." "WARN" $Global:FGRed
+                $Success = $true
             }
         }
 
-        Write-Log "Automation complete." "Cyan"
-
-        # --- FOOTER ---
-        Write-Host ""
-        $copyright = ""
-        $cPad = [Math]::Floor((60 - $copyright.Length) / 2)
-        Write-Host (" " * $cPad + "${Global:FGWhite}$copyright$Reset")
-        Write-Host ""
-
+        Write-KernelStatus "Automation complete." "INFO" $Global:FGCyan
     } @args
 }
 
@@ -2414,7 +2382,7 @@ function Invoke-WA_SetLocalSecurity {
 .SYNOPSIS
     Enables LSA Protection (RunAsPPL) via Registry.
 .LOCATION
-    Windows Security > Device security > Core isolation (Local Security Authority protection — only present on newer Windows 11 builds)
+    Windows Security > Device security > Core isolation (Local Security Authority protection -- only present on newer Windows 11 builds)
 .DESCRIPTION
     Standardized for WinAuto.
     Sets 'RunAsPPL' value to 1 (On) or 0 (Off) in HKLM\SYSTEM\CurrentControlSet\Control\Lsa.
@@ -2438,7 +2406,7 @@ function Invoke-WA_SetLocalSecurity {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
 
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force -ErrorAction Stop
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck  LSA Protection (RunAsPPL) set to $ActionStr.$Reset"
         Write-LeftAligned "$FGCyan$Char_Warn  A system restart is required to take effect.$Reset"
     }
@@ -2470,9 +2438,9 @@ function Invoke-WA_SetFirewallON {
 
     try {
         $target = if ($Reverse) { "False" } else { "True" }
-    
+
         Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled $target -ErrorAction Stop
-    
+
         $statusStr = if ($target -eq "True") { "ENABLED" } else { "DISABLED" }
         Write-LeftAligned "$FGCyan$Char_HeavyCheck  Firewall (All Profiles) is $statusStr.$Reset"
     }
@@ -2501,22 +2469,26 @@ function Invoke-WA_SetClassicMenu {
     param(
         [Parameter(Mandatory = $false)]
         [Alias('r')]
-        [switch]$Reverse
+        [switch]$Reverse,
+        [switch]$SkipExplorerRestart
     )
     Write-Header "CLASSIC CONTEXT MENU"
-    
+
     $Key = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"
     $Path = "$Key\InprocServer32"
-    
+
     try {
         if ($Reverse) {
             # Remove key to restore Win11 default
             if (Test-Path $Key) {
                 Remove-Item -Path $Key -Recurse -Force -ErrorAction SilentlyContinue
                 Write-LeftAligned "$FGCyan$Char_HeavyCheck Restored Windows 11 Context Menu.$Reset"
-                Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
-                Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Seconds 1
+                if (-not $SkipExplorerRestart) {
+                    Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
+                    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 1
+                    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+                }
             }
             else {
                 Write-LeftAligned "$FGGray Windows 11 Menu is already active.$Reset"
@@ -2529,11 +2501,14 @@ function Invoke-WA_SetClassicMenu {
             }
             # Set default value to empty string
             Set-ItemProperty -Path $Path -Name "(default)" -Value "" -Force
-         
+
             Write-LeftAligned "$FGCyan$Char_HeavyCheck Enabled Classic Context Menu.$Reset"
-            Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
-            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
+            if (-not $SkipExplorerRestart) {
+                Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
+                Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 1
+                if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+            }
         }
     }
     catch {
@@ -2559,26 +2534,30 @@ function Invoke-WA_SetTaskbarSearch {
     param(
         [Parameter(Mandatory = $false)]
         [Alias('r')]
-        [switch]$Reverse
+        [switch]$Reverse,
+        [switch]$SkipExplorerRestart
     )
     Write-Header "TASKBAR SEARCH CONFIG"
 
     $Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search"
     $Name = "SearchboxTaskbarMode"
-    
+
     # 3 = Icon Only (WinAuto Default), 1 = Search Box (Default Win11)
-    $Value = if ($Reverse) { 1 } else { 3 } 
+    $Value = if ($Reverse) { 1 } else { 3 }
     $ActionStr = if ($Reverse) { "BOX" } else { "ICON ONLY" }
 
     try {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
-    
+
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck Taskbar Search set to $ActionStr.$Reset"
-        Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
-        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
+        if (-not $SkipExplorerRestart) {
+            Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
+            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+            if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+        }
     }
     catch {
         Write-WrappedError $_.Exception.Message
@@ -2603,25 +2582,29 @@ function Invoke-WA_SetTaskViewOFF {
     param(
         [Parameter(Mandatory = $false)]
         [Alias('r')]
-        [switch]$Reverse
+        [switch]$Reverse,
+        [switch]$SkipExplorerRestart
     )
     Write-Header "TASK VIEW TOGGLE"
 
     $Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
     $Name = "ShowTaskViewButton"
-    
-    $Value = if ($Reverse) { 1 } else { 0 } 
+
+    $Value = if ($Reverse) { 1 } else { 0 }
     $ActionStr = if ($Reverse) { "SHOWN" } else { "HIDDEN" }
 
     try {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
-    
+
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck Task View button is $ActionStr.$Reset"
-        Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
-        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
+        if (-not $SkipExplorerRestart) {
+            Write-LeftAligned "$FGGray Restarting Explorer...$Reset"
+            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+            if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+        }
     }
     catch {
         Write-WrappedError $_.Exception.Message
@@ -2636,6 +2619,7 @@ function Invoke-WA_SetGetMeUpToDate {
     Write-Header "GET ME UP TO DATE"
     $Path = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
     try {
+        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         if ($Reverse) {
             Set-ItemProperty -Path $Path -Name "IsExpedited" -Value 0 -Type DWord -Force
             Write-LeftAligned "$FGCyan$Char_HeavyCheck Disabled Get Me Up To Date.$Reset"
@@ -2644,7 +2628,7 @@ function Invoke-WA_SetGetMeUpToDate {
             Write-LeftAligned "$FGCyan$Char_HeavyCheck Enabled Get Me Up To Date.$Reset"
         }
     } catch {
-        Write-WrappedError $_
+        Write-WrappedError $_.Exception.Message
     }
 }
 
@@ -2667,7 +2651,7 @@ function Invoke-WA_SetMicrosoftUpd {
         [switch]$Reverse
     )
     Write-Header "MICROSOFT UPDATE"
-    
+
     $Path = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
     $Name = "AllowMUUpdateService"
     $Value = if ($Reverse) { 0 } else { 1 } # 1=On
@@ -2676,7 +2660,7 @@ function Invoke-WA_SetMicrosoftUpd {
     try {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck MS Update Service is $StatusStr.$Reset"
     }
     catch {
@@ -2704,7 +2688,7 @@ function Invoke-WA_SetRestartIsReq {
         [switch]$Reverse
     )
     Write-Header "RESTART NOTIFICATIONS"
-    
+
     $Path = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
     $Name = "RestartNotificationsAllowed2"
     $Value = if ($Reverse) { 0 } else { 1 } # 1=On
@@ -2713,7 +2697,7 @@ function Invoke-WA_SetRestartIsReq {
     try {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck Restart Notification is $StatusStr.$Reset"
     }
     catch {
@@ -2741,7 +2725,7 @@ function Invoke-WA_SetRestartApps {
         [switch]$Reverse
     )
     Write-Header "APP RESTART PERSISTENCE"
-    
+
     $Path = "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
     $Name = "RestartApps"
     $Value = if ($Reverse) { 0 } else { 1 } # 1=On
@@ -2750,7 +2734,7 @@ function Invoke-WA_SetRestartApps {
     try {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
-    
+
         Write-LeftAligned "$FGCyan$Char_HeavyCheck App Restart Persistence is $StatusStr.$Reset"
     }
     catch {
@@ -2818,16 +2802,7 @@ function Invoke-WA_SetPhishingProtection {
     # value behind, which locks the control regardless of what this does now.
     Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WTDS\Components" -Name "ServiceEnabled" -Force -ErrorAction SilentlyContinue
 
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    if (-not (Initialize-UIAutomation)) { return }
 
     # Windows Security keeps its own running process (SecHealthUI) and re-using
     # an already-open window can show a stale "managed by your administrator"
@@ -2878,7 +2853,7 @@ function Invoke-WA_SetPhishingProtection {
         }
     } catch {}
 
-    # Match on name AND verify the element actually supports TogglePattern —
+    # Match on name AND verify the element actually supports TogglePattern --
     # a heading/label Text control can also match the name search.
     $toggle = $null
     try {
@@ -2991,17 +2966,18 @@ function Invoke-WA_SetAdvertisingID {
 function Invoke-WA_SetMeteredUpdates {
     <#
 .SYNOPSIS
-    Blocks automatic Windows Update downloads over metered connections, via the Settings app UI.
+    Enables automatic Windows Update downloads over metered connections, via the Settings app UI.
 .LOCATION
     Settings > Windows Update > Advanced options (metered connection toggle)
 .DESCRIPTION
-    Drives the "Get updates over metered connections" toggle on Windows Update's
+    Drives the "Download updates over metered connections" toggle on Windows Update's
     Advanced options page, instead of writing HKLM Policies\Microsoft\Windows\
     WindowsUpdate\AllowAutoWindowsUpdateDownloadOverMeteredNetwork, which would
     lock that page as "managed by your organization."
+    Forward turns metered downloads ON (allow); -Reverse turns them OFF (block).
     Standalone version. Includes Reverse Mode (-r).
 .PARAMETER Reverse
-    (Alias: -r) Reverses the setting (Allows metered downloads).
+    (Alias: -r) Reverses the setting (Blocks metered downloads).
 #>
     param(
         [Parameter(Mandatory = $false)]
@@ -3014,16 +2990,7 @@ function Invoke-WA_SetMeteredUpdates {
     # value behind, which locks the control regardless of what this does now.
     Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" -Name "AllowAutoWindowsUpdateDownloadOverMeteredNetwork" -Force -ErrorAction SilentlyContinue
 
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    if (-not (Initialize-UIAutomation)) { return }
 
     Write-LeftAligned "Opening Windows Update Advanced options..."
     try { Start-Process "ms-settings:windowsupdate-options" -ErrorAction Stop }
@@ -3051,7 +3018,7 @@ function Invoke-WA_SetMeteredUpdates {
     # Force foreground so the page content actually renders into the UIA tree.
     Set-WinAutoForeground -Window $window
 
-    # Match on name AND verify the element actually supports TogglePattern —
+    # Match on name AND verify the element actually supports TogglePattern --
     # the heading text "Download updates over metered connections" also
     # matches the name search but is a plain Text control, not the switch.
     $toggle = $null
@@ -3124,16 +3091,11 @@ function Invoke-WA_SetARSOOptOut {
     )
     Write-Header "AUTO RESTART SIGN-ON (UIA)"
 
-    if (-not ([System.Management.Automation.PSTypeName]"System.Windows.Automation.AutomationElement").Type) {
-        try {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
-        }
-        catch {
-            Write-LeftAligned "$FGRed$Char_RedCross Failed to load UI Automation assemblies.$Reset"
-            return
-        }
-    }
+    # A prior run of an older policy-based script may have left the Policies
+    # value behind, locking the Settings toggle as "managed by your organization."
+    Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Name "DisableAutomaticRestartSignOn" -Force -ErrorAction SilentlyContinue
+
+    if (-not (Initialize-UIAutomation)) { return }
 
     Write-LeftAligned "Opening Sign-in options..."
     try { Start-Process "ms-settings:signinoptions" -ErrorAction Stop }
@@ -3158,6 +3120,9 @@ function Invoke-WA_SetARSOOptOut {
     }
     Write-LeftAligned "$FGCyan$Char_HeavyCheck Window found.$Reset"
 
+    # Force foreground so the UWP page renders into UIA and SendKeys targets Settings.
+    Set-WinAutoForeground -Window $window
+
     # The toggle may be virtualized off-screen; nudge the page so it's realized.
     try {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
@@ -3165,11 +3130,19 @@ function Invoke-WA_SetARSOOptOut {
         Start-Sleep -Milliseconds 500
     } catch {}
 
+    # Match on name AND verify the element actually supports TogglePattern --
+    # a heading/label Text control can also match the name search.
     $toggle = $null
     try {
         $allElements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
         foreach ($el in $allElements) {
-            if ($el.Current.Name -like "*automatically finish setting up*") { $toggle = $el; break }
+            if ($el.Current.Name -like "*automatically finish setting up*") {
+                try {
+                    $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern) | Out-Null
+                    $toggle = $el
+                    break
+                } catch { continue }
+            }
         }
     } catch {}
 
@@ -3269,7 +3242,6 @@ function Invoke-WA_SetVisualEffects {
 # --- EMBEDDED ATOMIC SCRIPTS (Maintenance Part 4) ---
 
 
-
 function Invoke-WA_OptimizeDisks {
     <#
 .SYNOPSIS
@@ -3300,7 +3272,7 @@ function Invoke-WA_OptimizeDisks {
         foreach ($v in $volumes) {
             $drive = $v.DriveLetter
             Write-LeftAligned "$FGWhite$Char_HeavyMinus Drive $drive`: $Reset"
-        
+
             $isSSD = $false
             $part = Get-Partition -DriveLetter $drive -ErrorAction SilentlyContinue
             if ($part) {
@@ -3359,12 +3331,19 @@ function Invoke-WA_SystemCleanup {
             if (Test-Path $p) {
                 Write-LeftAligned "$FGWhite$Char_HeavyMinus Cleaning: $p$Reset"
                 try {
-                    $items = Get-ChildItem -Path $p -Recurse -Force -ErrorAction SilentlyContinue
-                    if ($items) {
-                        $c = @($items).Count
-                        $items | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-                        Write-LeftAligned "  $FGCyan$Char_BallotCheck Removed $c items.$Reset"
-                        $total += $c
+                    $beforeItems = @(Get-ChildItem -Path $p -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $Global:WinAutoLogPath })
+                    if ($beforeItems.Count -gt 0) {
+                        $beforeItems | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+                        $afterItems = @(Get-ChildItem -Path $p -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $Global:WinAutoLogPath })
+                        $removed = [Math]::Max(0, $beforeItems.Count - $afterItems.Count)
+                        $skipped = $afterItems.Count
+                        if ($skipped -gt 0) {
+                            Write-LeftAligned "  $FGCyan$Char_BallotCheck Removed $removed items ($skipped locked/in-use skipped).$Reset"
+                        }
+                        else {
+                            Write-LeftAligned "  $FGCyan$Char_BallotCheck Removed $removed items.$Reset"
+                        }
+                        $total += $removed
                     }
                     else {
                         Write-LeftAligned "  $FGGray Already empty.$Reset"
@@ -3375,7 +3354,7 @@ function Invoke-WA_SystemCleanup {
                 }
             }
         }
-    
+
         Write-Host ""
         Write-LeftAligned "$FGCyan$Char_HeavyCheck Cleanup Complete. Total items removed: $total$Reset"
 
@@ -3404,19 +3383,17 @@ function Invoke-WA_WindowsRepair {
         [Alias('r')]
         [switch]$Reverse
     )
-    Set-StrictMode -Version Latest
-    $ErrorActionPreference = 'Stop'
 
     function Invoke-SFCScan {
         Write-Host ""
         Write-LeftAligned "$Bold$FGWhite$Char_HeavyMinus System File Checker (SFC)$Reset"
         Write-LeftAligned "$FGGray Initializing sfc /scannow...$Reset"
-    
+
         try {
             $rawOutput = & sfc /scannow 2>&1
             $sfcOutput = ($rawOutput -join " ") -replace '[^\x20-\x7E]', '' # Keep only printable ASCII
             Write-Host ""
-        
+
             if ($sfcOutput -match "did not find any integrity violations") {
                 Write-LeftAligned "$FGCyan$Char_BallotCheck System files are healthy.$Reset"
                 return "SUCCESS"
@@ -3446,10 +3423,10 @@ function Invoke-WA_WindowsRepair {
         Write-LeftAligned "$Bold$FGWhite$Char_HeavyMinus Deployment Image Servicing (DISM)$Reset"
         Write-LeftAligned "$FGCyan Starting online image repair...$Reset"
         Write-LeftAligned "$FGGray This may take several minutes.$Reset"
-    
+
         try {
             $dismOutput = & DISM /Online /Cleanup-Image /RestoreHealth 2>&1 | Out-String
-        
+
             if ($dismOutput -match "The restore operation completed successfully") {
                 Write-LeftAligned "$FGCyan$Char_BallotCheck DISM repair completed successfully.$Reset"
                 return $true
@@ -3480,7 +3457,7 @@ function Invoke-WA_WindowsRepair {
         Write-Host ""
         Write-LeftAligned "$FGCyan Triggering DISM Repair to fix underlying component store...$Reset"
         $dismSuccess = Invoke-DISMRepair
-    
+
         if ($dismSuccess) {
             Write-Host ""
             Write-LeftAligned "$FGCyan Re-running SFC to verify repairs...$Reset"
@@ -3517,8 +3494,9 @@ if ($Silent -or $Module) {
         "Config"      { Invoke-WinAutoConfiguration }
         "Maintenance" { Invoke-WinAutoMaintenance }
     }
-    
+
     Write-Log "CLI Execution Complete."
+    Invoke-WinAutoPostAudit
     return
 }
 
@@ -3539,99 +3517,17 @@ $Global:WinAutoFirstLoad = $true
 while ($true) {
 
     # --- LIVE STATUS CHECKS (Discovery for UI and SmartRUN Execution) ---
-    $s_RT = $null; $s_PUA = $null; $s_FW = $null; $s_SS = $null
-    try { 
-        $avName = Get-ThirdPartyAV
-        $mp = Get-MpPreference -ErrorAction SilentlyContinue
-        if ($avName) { 
-            $s_RT = "GreyOut"
-            $s_PUA = "GreyOut" # PUA often managed by same engine
-            $s_SS = "GreyOut"
-        } else { 
-            $s_RT = $mp.DisableRealtimeMonitoring -eq $false 
-            $s_PUA = $mp.PUAProtection -eq 1
-            $s_SS = (Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" "SmartScreenEnabled") -in @("RequireAdmin", "Warn")
-        }
-    }
-    catch { Write-Log -Message "[Discovery] Defender check: $_" -Level "WARN"; $s_RT = $false; $s_PUA = $false; $s_SS = $false }
-    
-    try { $s_FW = Test-FirewallCompliant } catch { Write-Log -Message "[Discovery] Firewall check: $_" -Level "WARN"; $s_FW = $false }
-    
-    $edgeVal = Get-RegistryValue "HKCU:\Software\Microsoft\Edge\SmartScreenPuaEnabled" "(default)"
-    $s_Edge = if ($edgeVal -eq 1) { $true } else { "GreyOut" }
-    $s_Mem = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 1
-    $s_Kern = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks" "Enabled" 1
-    $s_LSA = Test-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" "RunAsPPL" 1
-    $s_Task = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "SearchboxTaskbarMode" 3
-    $s_View = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0
-    $s_MU = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "AllowMUUpdateService" 1
-    $s_GetMe = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "IsExpedited" 1
-
-    $s_Rest = Test-Reg "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" "RestartNotificationsAllowed2" 1
-    $s_Pers = Test-Reg "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "RestartApps" 1
-
-    # Extra configs status check
-    $s_PSTrans = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription" "EnableTranscripting" 1
-    $s_Telemetry = (Get-WinAutoLastRun -Module "Telemetry") -ne "Never"
-    $s_LLMNR = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient" "EnableMulticast" 0
-    $s_PSScript = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" "EnableScriptBlockLogging" 1
-    $s_PSModule = Test-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging" "EnableModuleLogging" 1
-    $s_NetBIOS = $(try {
-        $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPEnabled })
-        $disabledCount = 0
-        foreach ($adapter in $adapters) {
-            $regPath = "HKLM:\System\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$($adapter.SettingID)"
-            $regVal = Get-RegistryValue -Path $regPath -Name "NetbiosOptions"
-            if ($regVal -eq 2 -or $adapter.TcpipNetbiosOptions -eq 2) { $disabledCount++ }
-        }
-        $adapters.Count -gt 0 -and $disabledCount -eq $adapters.Count
-    } catch { Write-Log -Message "[Discovery] NetBIOS check: $_" -Level "WARN"; $false })
-    $s_ShowExt = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "HideFileExt" 0
-    $s_ShowHidden = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Hidden" 1
-
-    # Extended hardening status check (security_audit.json parity)
-    $s_Metered = (Get-WinAutoLastRun -Module "MeteredUpdates") -ne "Never"
-    $s_ARSO = (Get-WinAutoLastRun -Module "ARSOOptOut") -ne "Never"
-    $s_StoreSS = Test-Reg "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppHost" "EnableWebContentEvaluation" 1
-    $s_Phish = (Get-WinAutoLastRun -Module "PhishingProtection") -ne "Never"
-    $s_HideAdmin = Test-Reg "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" "Administrator" 0
-    $s_AdvID = Test-Reg "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo" "Enabled" 0
-    $s_Anim = Test-Reg "HKCU:\Control Panel\Desktop\WindowMetrics" "MinAnimate" "0"
-    $s_VisFX = Test-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" "VisualFXSetting" 2
-    $s_RebootPending = $(
-        (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") -or
-        (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") -or
-        ($null -ne (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager" -Name "PendingFileRenameOperations" -ErrorAction SilentlyContinue))
-    )
-
-    # Classic Context Menu Check
-    $ctxPath = "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32"
-    $s_Ctx = $false
-    if (Test-Path $ctxPath) {
-        $val = Get-RegistryValue $ctxPath "(default)"
-        if ($val -eq "") { $s_Ctx = $true }
-    }
-
-    # Sectional Pending State Detection
-    $configActive = if ($false -eq $s_RT -or $false -eq $s_PUA -or $false -eq $s_Edge -or $false -eq $s_FW -or $false -eq $s_Ctx -or $false -eq $s_Task -or $false -eq $s_View -or $false -eq $s_MU -or $false -eq $s_Rest -or $false -eq $s_Pers -or $false -eq $s_Mem -or $false -eq $s_Kern -or $false -eq $s_LSA -or $false -eq $s_SS -or $false -eq $s_PSTrans -or $false -eq $s_Telemetry -or $false -eq $s_LLMNR -or $false -eq $s_PSScript -or $false -eq $s_PSModule -or $false -eq $s_NetBIOS -or $false -eq $s_ShowExt -or $false -eq $s_ShowHidden -or $false -eq $s_Metered -or $false -eq $s_ARSO -or $false -eq $s_StoreSS -or $false -eq $s_Phish -or $false -eq $s_HideAdmin -or $false -eq $s_AdvID -or $false -eq $s_Anim -or $false -eq $s_VisFX) { $true } else { $false }
-
-    
-    $maintActive = $false
-    if ($Global:Toggle_MaintainForced -eq 1 -or $Global:Toggle_MaintUpdate -eq 1 -or $Global:Toggle_MaintDisk -eq 1 -or $Global:Toggle_MaintCleanup -eq 1 -or $Global:Toggle_MaintSFC -eq 1) {
-        $maintActive = $true
-    } else {
-        $mKeys = "Maintenance_WinUpdate", "Maintenance_Disk", "Maintenance_Cleanup", "Maintenance_SFC"
-        foreach ($k in $mKeys) {
-            $lr = Get-WinAutoLastRun -Module $k
-            if ($lr -eq "Never") { $maintActive = $true; break }
-            try {
-                $th = 7; if ($k -eq "Maintenance_WinUpdate") { $th = 1 } elseif ($k -eq "Maintenance_SFC") { $th = 30 }
-                if (((Get-Date) - (Get-Date $lr)).Days -gt $th) { $maintActive = $true; break }
-            } catch {}
-        }
-    }
-
-    $manualHeaderColor = if ($Global:MenuSelection -eq 0) { $FGDarkGray } else { $FGDarkYellow }
+    $st = Get-WinAutoSystemState
+    $s_RT = $st.RT; $s_PUA = $st.PUA; $s_FW = $st.FW; $s_SS = $st.SS
+    $s_Edge = $st.Edge; $s_Mem = $st.Mem; $s_Kern = $st.Kern; $s_LSA = $st.LSA
+    $s_Task = $st.Task; $s_View = $st.View; $s_MU = $st.MU; $s_GetMe = $st.GetMe
+    $s_Rest = $st.Rest; $s_Pers = $st.Pers
+    $s_PSTrans = $st.PSTrans; $s_Telemetry = $st.Telemetry; $s_LLMNR = $st.LLMNR
+    $s_PSScript = $st.PSScript; $s_PSModule = $st.PSModule; $s_NetBIOS = $st.NetBIOS
+    $s_ShowExt = $st.ShowExt; $s_ShowHidden = $st.ShowHidden
+    $s_Metered = $st.Metered; $s_ARSO = $st.ARSO; $s_StoreSS = $st.StoreSS
+    $s_Phish = $st.Phish; $s_HideAdmin = $st.HideAdmin; $s_AdvID = $st.AdvID
+    $s_Anim = $st.Anim; $s_VisFX = $st.VisFX; $s_RebootPending = $st.RebootPending; $s_Ctx = $st.Ctx
 
     $Global:DashboardBufferMode = $true
     $Global:DashboardBuffer = @()
@@ -3640,7 +3536,7 @@ while ($true) {
     Add-DashLine ""
     Write-Centered "${Global:FGBlack}${Global:BGDarkYellow}= ATOMIC SCRIPTS =${Reset}" -Width 52
     Write-Centered "${Global:FGWhite}- WinAuto -${Reset}" -Width 52
-    
+
     # --- Derived navigation flags ---
     $onSmartRun  = ($Global:NavLevel -eq 0 -and $Global:LandingIdx -eq 0)
     $flatPreview = ($Global:NavLevel -eq 0 -and $Global:LandingIdx -eq 1)
@@ -3829,7 +3725,7 @@ while ($true) {
     }
 
     $PromptRow = [Console]::CursorTop
-    
+
     # Dynamic Footer Prompt Logic (Standard View Only now)
     $Act = "DASHBOARD"
     $Sel = $null
@@ -3887,62 +3783,83 @@ while ($true) {
         continue
     }
     elseif ($res.VirtualKeyCode -eq 13) {
+        # Snapshot user-selected toggles BEFORE Sync-ToggleStates resets them
+        $selectedConfig = @{
+            GetMeUpToDate = $Global:Toggle_GetMeUpToDate
+            MicrosoftUpdate = $Global:Toggle_MicrosoftUpd
+            RestartNotifications = $Global:Toggle_RestartIsReq
+            AppRestartPersist = $Global:Toggle_RestartApps
+            PSTranscription = $Global:Toggle_PSTranscription
+            Telemetry = $Global:Toggle_Telemetry
+            LLMNR = $Global:Toggle_LLMNR
+            PSScriptBlock = $Global:Toggle_PSScriptBlock
+            PSModuleLogging = $Global:Toggle_PSModuleLogging
+            NetBIOS = $Global:Toggle_NetBIOS
+            RealTimeProt = $Global:Toggle_RealTimeProt
+            RealTimeProtUI = $Global:Toggle_RealTimeProtUI
+            PUABlockApps = $Global:Toggle_PUABlockApps
+            PUABlockDLs = $Global:Toggle_PUABlockDLs
+            MemoryInteg = $Global:Toggle_MemoryInteg
+            KernelMode = $Global:Toggle_KernelMode
+            LocalSecurity = $Global:Toggle_LocalSecurity
+            FirewallON = $Global:Toggle_FirewallON
+            ClassicMenu = $Global:Toggle_ClassicMenu
+            TaskbarSearch = $Global:Toggle_TaskbarSearch
+            TaskView = $Global:Toggle_TaskView
+            ShowExtensions = $Global:Toggle_ShowExtensions
+            ShowHidden = $Global:Toggle_ShowHidden
+            SmartScreenReg = $Global:Toggle_SmartScreenReg
+            StoreSmartScreen = $Global:Toggle_StoreSmartScreen
+            PhishingProtection = $Global:Toggle_PhishingProtection
+            HideAdmin = $Global:Toggle_HideAdmin
+            AdvertisingID = $Global:Toggle_AdvertisingID
+            MeteredUpdates = $Global:Toggle_MeteredUpdates
+            ARSOOptOut = $Global:Toggle_ARSOOptOut
+            UIAnimations = $Global:Toggle_UIAnimations
+            VisualEffects = $Global:Toggle_VisualEffects
+        }
+        $selectedMaint = @{
+            Update  = $Global:Toggle_MaintUpdate
+            Disk    = $Global:Toggle_MaintDisk
+            Cleanup = $Global:Toggle_MaintCleanup
+            SFC     = $Global:Toggle_MaintSFC
+        }
+        $anyMaintSelected = ($Global:Toggle_MaintainForced -eq 1 -or $selectedMaint.Update -eq 1 -or $selectedMaint.Disk -eq 1 -or $selectedMaint.Cleanup -eq 1 -or $selectedMaint.SFC -eq 1)
+
         # Enter Action Logic (Runs SmartRun or ManualMode)
         if ($onSmartRun) {
-            # [S]mart Run -> EXECUTE
+            # SmartRun -> EXECUTE
             Invoke-WinAutoConfiguration -SmartRun
-            Set-WinAutoLastRun -Module "Configuration"
             Invoke-WinAutoMaintenance -SmartRun
+            Set-WinAutoLastRun -Module "WinAuto"
             Start-Sleep -Milliseconds 200
         }
         else {
-            # MANUAL-MODE -> Run Configure + Maintain, all steps forced (no SmartRun)
+            # MANUAL-MODE -> Run Configure, plus Maintenance only if any Maintenance step is toggled
             Invoke-WinAutoConfiguration
-            Set-WinAutoLastRun -Module "Configuration"
-            Invoke-WinAutoMaintenance
+            if ($anyMaintSelected) {
+                # Restore selected maintenance toggles since Sync-ToggleStates resets them
+                $Global:Toggle_MaintUpdate  = $selectedMaint.Update
+                $Global:Toggle_MaintDisk    = $selectedMaint.Disk
+                $Global:Toggle_MaintCleanup = $selectedMaint.Cleanup
+                $Global:Toggle_MaintSFC     = $selectedMaint.SFC
+                Invoke-WinAutoMaintenance
+                $Global:Toggle_MaintUpdate  = 0
+                $Global:Toggle_MaintDisk    = 0
+                $Global:Toggle_MaintCleanup = 0
+                $Global:Toggle_MaintSFC     = 0
+            }
             Start-Sleep -Milliseconds 200
         }
-        Set-WinAutoLastRun -Module "WinAuto"
 
-        # Post-Execution Audit (Generate JSON)
+        # Post-Execution Audit (Generate JSON with actual selected toggles & post-run reboot state)
+        $postState = Get-WinAutoSystemState
         $AuditData = [PSCustomObject]@{
-            Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-            Session   = "Interactive"
-            RebootPending = $s_RebootPending
-            Config    = @{ 
-                MicrosoftUpdate = $Global:Toggle_MicrosoftUpd;
-                RestartNotifications = $Global:Toggle_RestartIsReq;
-                AppRestartPersist = $Global:Toggle_RestartApps;
-                PSTranscription = $Global:Toggle_PSTranscription;
-                Telemetry = $Global:Toggle_Telemetry;
-                LLMNR = $Global:Toggle_LLMNR;
-                PSScriptBlock = $Global:Toggle_PSScriptBlock;
-                PSModuleLogging = $Global:Toggle_PSModuleLogging;
-                NetBIOS = $Global:Toggle_NetBIOS;
-                RealTimeProt = $Global:Toggle_RealTimeProt;
-                RealTimeProtUI = $Global:Toggle_RealTimeProtUI;
-                PUABlockApps = $Global:Toggle_PUABlockApps;
-                PUABlockDLs = $Global:Toggle_PUABlockDLs;
-                MemoryInteg = $Global:Toggle_MemoryInteg;
-                KernelMode = $Global:Toggle_KernelMode;
-                LocalSecurity = $Global:Toggle_LocalSecurity;
-                FirewallON = $Global:Toggle_FirewallON;
-                ClassicMenu = $Global:Toggle_ClassicMenu;
-                TaskbarSearch = $Global:Toggle_TaskbarSearch;
-                TaskView = $Global:Toggle_TaskView;
-                ShowExtensions = $Global:Toggle_ShowExtensions;
-                ShowHidden = $Global:Toggle_ShowHidden;
-                SmartScreenReg = $Global:Toggle_SmartScreenReg;
-                StoreSmartScreen = $Global:Toggle_StoreSmartScreen;
-                PhishingProtection = $Global:Toggle_PhishingProtection;
-                HideAdmin = $Global:Toggle_HideAdmin;
-                AdvertisingID = $Global:Toggle_AdvertisingID;
-                MeteredUpdates = $Global:Toggle_MeteredUpdates;
-                ARSOOptOut = $Global:Toggle_ARSOOptOut;
-                UIAnimations = $Global:Toggle_UIAnimations;
-                VisualEffects = $Global:Toggle_VisualEffects
-            }
-            Maint     = @{ Update = $Global:Toggle_MaintUpdate; Disk = $Global:Toggle_MaintDisk; Cleanup = $Global:Toggle_MaintCleanup; SFC = $Global:Toggle_MaintSFC }
+            Timestamp     = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+            Session       = if ($onSmartRun) { "Interactive-SmartRun" } else { "Interactive-ManualMode" }
+            RebootPending = $postState.RebootPending
+            Config        = $selectedConfig
+            Maint         = $selectedMaint
         }
         $AuditData | ConvertTo-Json | Out-File "$Global:WinAutoLogDir\PostRunAudit.json"
 
@@ -3996,5 +3913,6 @@ while ($true) {
 }
 
 Write-Log "Interactive Execution Complete."
+Invoke-WinAutoPostAudit
 
 

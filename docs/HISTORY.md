@@ -2,6 +2,31 @@
 
 Running changelog — append a dated entry per work session. Format: [Keep a Changelog](https://keepachangelog.com), newest first.
 
+## [2026-12-27] - Code Hygiene, Logic Review & Fixes
+
+### Fixed
+- Eliminated all 21 non-ASCII lines and literal mojibake (`L32`) in `wa.ps1` so Windows PowerShell 5.1 renders cleanly without UTF-8 BOM decoding issues.
+- Guarded `$mp` against `$null` in Defender discovery and decoupled the SmartScreen registry check from `Get-MpPreference` so a missing Defender service no longer masks SmartScreen compliance.
+- Restored `[System.Net.ServicePointManager]::SecurityProtocol` in a `finally` block (and disposed `SHA256` in `finally`) inside the post-run audit handler.
+- Wired `-Reverse` for all optional (default-OFF) Security and Automation toggles in ManualMode so toggling an already-compliant item reverts it instead of re-applying it, while keeping default-ON core security steps safe from accidental disablement.
+- Fixed Maintenance gating in both modes: `SmartRun` now checks each maintenance task's own `LastRun_Maintenance_*` against 30 days (so overdue tasks like Disk/Cleanup/SFC aren't starved when `Get Updates` updates `LastRun_WinAuto`), while interactive `ManualMode` no longer triggers all 4 Maintenance tasks when no Maintenance toggle was selected; aligned `Write-MaintItem` badges and pipe (`|`) padding for multi-digit day counts (`[10]`–`[999]`), and reset `Toggle_Maint*` after execution.
+- Fixed `winauto_audit.json` (now re-reads live post-execution state via `Get-WinAutoSystemState` instead of reusing 13 stale pre-execution `$s_*` variables) and `PostRunAudit.json` (now snapshots user-selected toggles *before* `Sync-ToggleStates` resets them, includes `GetMeUpToDate`, and records post-run `RebootPending`).
+- Fixed 30-day timestamp corruption: `SmartRun` no longer overwrites `LastRun_Configuration` when skipping Configuration, `ManualMode` no longer closes the 30-day `WinAuto` `SmartRun` gate, and removed duplicate `Set-WinAutoLastRun -Module "Configuration"` calls.
+- Fixed `Invoke-WA_SetARSOOptOut` (added stale Policies cleanup, `Set-WinAutoForeground` before `SendKeys`, and `TogglePattern` verification) and `Invoke-WA_WindowsUpdate` (added `Set-WinAutoForeground` for Settings and Store, stopped auto-clicking `"Restart now"` mid-script, and excluded `"Pause updates"`/`"Update history"` from fuzzy button matching).
+- Fixed `Invoke-WA_SetGetMeUpToDate` (creates missing parent registry key; passes `$_.Exception.Message` to `Write-WrappedError`), `Get-ThirdPartyAV` (dropped trailing space on `"Microsoft Defender"` and reused it in `Invoke-WA_SetVirusThreatProtectReg`), `Invoke-WA_SetKernelMode` (uses proper `INFO`/`WARN`/`ERROR` log levels and writes console output via `Write-LeftAligned`), `Invoke-WA_SystemCleanup` (reports actual removed vs skipped locked count and avoids deleting `$Global:WinAutoLogPath`), and `Invoke-WA_SetMeteredUpdates` doc-comment (matches intentional forward=ON / reverse=OFF polarity).
+- Prevented up to 4 back-to-back Explorer restarts in `Invoke-WinAutoConfiguration` via `-SkipExplorerRestart` on `SetClassicMenu`/`SetTaskbarSearch`/`SetTaskViewOFF`.
+
+### Changed
+- Extracted the post-run remote audit + copyright footer side effect out of `Write-Log` into an explicit `Invoke-WinAutoPostAudit` function invoked at CLI and interactive exit; skips network fetch and `$env:TEMP` quarantine writes when `$KnownAuditScriptHash` is empty.
+- Consolidated the two duplicated ~60-line system-discovery blocks (in `Invoke-WinAutoConfiguration` and the main UI loop) into a single `Get-WinAutoSystemState` helper.
+- Consolidated 8 copy-pasted `UIAutomationClient`/`UIAutomationTypes` `Add-Type` blocks into a shared `Initialize-UIAutomation` helper.
+- Simplified `Test-Reg` to reuse `Get-RegistryValue`, replaced remaining `-EA 0` short aliases with `-ErrorAction SilentlyContinue`, and warned if unimplemented `-Config` is passed.
+- Normalized trailing whitespace and excessive blank-line runs across `wa.ps1`.
+
+### Removed
+- Unreferenced functions (`Write-BodyTitle`, `Set-RegistryDword`, `Get-RegDefault`), dead globals (`$Global:ShowDetails`, `$Global:Italic`, `$Global:Char_Finger`, `$Global:Char_FailureX`, `$Global:RegPath_*`, `$Global:Toggle_SmartScreenUIA`), unused `$mpVal` in `Invoke-WA_SetSmartScreenReg`, dead per-frame `$configActive`/`$maintActive`/`$manualHeaderColor` computations in the dashboard loop, and redundant inner `Set-StrictMode`/`$ErrorActionPreference` blocks.
+- Untracked already-gitignored `logs/wa.log` and `logs/error_WinAuto.txt` from the Git index (`git rm --cached`, local files preserved).
+
 ## [2026-07-06] - Merge sibling variant repos into wa
 
 ### Added
