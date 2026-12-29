@@ -3495,6 +3495,9 @@ if ($Silent -or $Module) {
         "Maintenance" { Invoke-WinAutoMaintenance }
     }
 
+    Stop-Process -Name SecurityHealthSystray -Force -ErrorAction SilentlyContinue
+    Start-Process "$env:SystemRoot\System32\SecurityHealthSystray.exe"
+
     Write-Log "CLI Execution Complete."
     Invoke-WinAutoPostAudit
     return
@@ -3862,6 +3865,9 @@ while ($true) {
             Maint         = $selectedMaint
         }
         $AuditData | ConvertTo-Json | Out-File "$Global:WinAutoLogDir\PostRunAudit.json"
+
+        Stop-Process -Name SecurityHealthSystray -Force -ErrorAction SilentlyContinue
+        Start-Process "$env:SystemRoot\System32\SecurityHealthSystray.exe"
 
         try { Clear-Host } catch {}
         continue

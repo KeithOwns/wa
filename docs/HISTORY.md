@@ -2,6 +2,11 @@
 
 Running changelog — append a dated entry per work session. Format: [Keep a Changelog](https://keepachangelog.com), newest first.
 
+## [2026-12-29] - Restart SecurityHealthSystray at End of Run
+
+### Added
+- Restart `SecurityHealthSystray.exe` (`Stop-Process -Name SecurityHealthSystray -Force -ErrorAction SilentlyContinue` followed by `Start-Process "$env:SystemRoot\System32\SecurityHealthSystray.exe"`) at the end of both CLI and Interactive execution paths in `wa.ps1` to clear stale Windows Security taskbar tray icon warnings.
+
 ## [2026-12-27] - Code Hygiene, Logic Review & Fixes
 
 ### Fixed
